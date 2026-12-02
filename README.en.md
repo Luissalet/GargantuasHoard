@@ -1,0 +1,17 @@
+# Gargantua's Hoard
+
+*Versión en español: [README.md](README.md).*
+
+Gargantua is a local repository reader for screen capture with Baird. On Windows, double-click `Gargantua.cmd` to open the reader in your default browser. You can also copy `index.html` to the computer whose screen Baird captures and open it in Edge or Chrome. The reader's controls are in Spanish. Click **Elegir carpeta base…** and select the repository's root folder. The reader loads the files and shows the folder name. Click **Iniciar recorrido** to start paging through the files or **Cambiar carpeta base…** to select another folder. When the browser supports the native folder picker, it reopens at the current folder. Cancelling leaves the current selection in place.
+
+To see Gargantua page through a snapshot of its own source, open `demo/Gargantua.html` or run `Gargantua.cmd demo`. The demo starts paging automatically and works as a single offline HTML file. To refresh the snapshot, run `python demo/build.py` from the repository. The build embeds the current UTF-8 text of tracked files and skips the generated HTML itself.
+
+The reader advances every two seconds and repeats the last five visible rows at the top of the next page, including wrapped lines. The path above the text identifies the file at the top of the current page. The footer shows the page number and row range. **Anterior**, **Siguiente**, and **Pausar** let you inspect a section. The last page stays on screen.
+
+In **Exclusiones**, expand folders with the arrow and select files or folders to skip. Selecting a folder excludes its entire contents. **Excluir por nombre** matches exact, case-sensitive file or folder names at any depth. Separate names with commas or newlines. If a name contains a comma, write it in double quotes on its own line. The default list excludes `.git`, `.github`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, `.env`, and `.env.local`. Clear a matching checkbox to include that path. Click **Aplicar filtros** to update both the reader and the TXT export. Selecting another folder resets the path selections and keeps the name rules.
+
+**Exportar .txt** saves `<folder>-hoard.txt` in UTF-8 with each relative path followed by its contents. The reader accepts UTF-8 and UTF-16 with a byte order mark. It skips files detected as binary, files in unsupported encodings, and files it cannot read. If a subfolder becomes unreadable during the walk, the reader counts the error and keeps the files it could read. The browser handles folder selection and file contents locally.
+
+Hoard Hub discovers Gargantua via `faustus-plugin.json` and starts it on demand with Python. To serve the reader manually, run `python server.py` from the repository and open `http://127.0.0.1:5284/`. Use `--port` to change the port. Both `GET /` and `GET /index.html` serve the reader. `GET /api/health` returns the service status.
+
+For MCP, run `python mcp_server.py` over standard input and output with Python 3.10 or later and the `mcp` package installed. The `prepare_reader` tool returns a local `file:` URL for the reader. Both arguments are optional. `exclude` supplies file or folder names (each passed literally, commas included) and replaces the default name rules when provided. `exclude_paths` supplies exact paths relative to the selected base folder, using `/` between components. The link leaves the folder selection to the person opening it.

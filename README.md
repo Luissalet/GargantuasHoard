@@ -1,5 +1,7 @@
 # Gargantua's Hoard
 
+*English version: [README.en.md](README.en.md).*
+
 Lector local de repositorios para capturas con Baird. En Windows, haz doble clic en `Gargantua.cmd` y pulsa **Elegir carpeta base…**. Navega hasta la raíz del repositorio en el Explorador de Windows y confirma la selección. La cabecera muestra el nombre de la carpeta. Pulsa **Iniciar recorrido** para leerla o **Cambiar carpeta base…** para elegir otra. También puedes llevar `index.html` al ordenador cuya pantalla captura Baird y abrirlo en Edge o Chrome.
 
 Para ver Gargantua recorriendo su propio código, abre `demo/Gargantua.html` o ejecuta `Gargantua.cmd demo`. La demo inicia el recorrido automáticamente y funciona como un único HTML portátil. Para actualizar su contenido después de modificar el proyecto, ejecuta `python demo/build.py` desde el repositorio. La demo recoge los archivos de texto versionados y omite su propio HTML generado.
