@@ -65,7 +65,7 @@
     <div id="tree" role="group" aria-labelledby="tree-heading">Abre una carpeta para ver sus archivos.</div>
   </section>
   <section><h2>Excluir por nombre</h2>
-  <label for="rules">Nombres de carpetas o archivos, separados por comas. Se aplican a cualquier profundidad.</label>
+  <label for="rules">Nombres de carpetas o archivos, separados por comas o saltos de línea. Si un nombre contiene una coma, ponlo entre comillas dobles en una línea aparte. Se aplican a cualquier profundidad.</label>
   <textarea id="rules" rows="2" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
   </section></div>
   <div class="row"><button id="apply" disabled>Aplicar filtros</button><span id="omitted"></span></div>
@@ -87,7 +87,12 @@
   const el = id => document.getElementById(id);
   const options = new URLSearchParams(location.hash.slice(1));
   const initialRules = options.get("exclude");
-  if (initialRules !== null) el("rules").value = initialRules;
+  const initialNames = options.getAll("exclude_name");
+  if (initialNames.length) {
+    el("rules").value = initialNames.map(name =>
+      /[",\r\n]/.test(name) || name.trim() !== name ? JSON.stringify(name) : name
+    ).join("\n");
+  } else if (initialRules !== null) el("rules").value = initialRules;
   let directory, pickedFiles, rootName, timer = 0, entries = [];
   const excludedPaths = new Set(options.getAll("exclude_path"));
   const includedPaths = new Set();
@@ -98,7 +103,20 @@
     return excludedPaths.has(path) || (names.has(name) && !includedPaths.has(path));
   }
   function nameRules() {
-    return new Set(el("rules").value.split(/[,\n]/).map(s => s.trim()).filter(Boolean));
+    const names = new Set();
+    for (const line of el("rules").value.split("\n")) {
+      if (line.trimStart().startsWith('"')) {
+        try {
+          names.add(JSON.parse(line));
+          continue;
+        } catch { /* Leave incomplete quoted lines editable as plain text. */ }
+      }
+      for (const name of line.split(",")) {
+        const trimmed = name.trim();
+        if (trimmed) names.add(trimmed);
+      }
+    }
+    return names;
   }
   let page = 0, capacity = 0, totalRows = 0, loading = false;
   const lineHeight = 24, overlap = 5, delay = 2000;
@@ -275,13 +293,15 @@
   el("rules").oninput = renderTree;
   el("filters").ontoggle = () => { if (el("filters").open) pause(); };
 
-  async function* walk(folder, parent, excluded) {
+  async function* walk(folder, parent, excluded, onDirectoryError) {
     branches.set(parent, new Map());
     for await (const handle of folder.values()) {
       const path = register(parent, handle.name, handle.kind === "directory");
       if (isExcluded(path, handle.name, excluded)) continue;
-      if (handle.kind === "directory") yield* walk(handle, path, excluded);
-      else yield { path, getFile: () => handle.getFile() };
+      if (handle.kind === "directory") {
+        try { yield* walk(handle, path, excluded, onDirectoryError); }
+        catch { onDirectoryError(); }
+      } else yield { path, getFile: () => handle.getFile() };
     }
   }
 
@@ -319,7 +339,9 @@
     try {
       let candidates = [];
       if (directory) {
-        for await (const item of walk(directory, "", excluded)) candidates.push(item);
+        for await (const item of walk(directory, "", excluded, () => { failed++; })) {
+          candidates.push(item);
+        }
       } else {
         for (const item of pickedFiles) {
           let parent = "";
@@ -350,7 +372,7 @@
       el("status").textContent = entries.length + " archivos de texto";
       el("route").hidden = el("viewport").hidden = !entries.length;
       el("route").textContent = entries[0]?.path || "";
-      el("omitted").textContent = skipped + " binarios o de codificación no admitida · " + failed + " errores de lectura";
+      el("omitted").textContent = skipped + " binarios o de codificación no admitida · " + failed + " errores al leer archivos o carpetas";
       if (failed || skipped) el("status").textContent += " · Omitidos: " + (failed + skipped);
       el("play").disabled = el("save").disabled = !entries.length;
     } catch (error) {

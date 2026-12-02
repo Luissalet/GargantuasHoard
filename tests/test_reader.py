@@ -121,9 +121,9 @@ def test_capture_sequence(tmp_path):
         page.wait_for_selector("#play:enabled")
         assert page.locator("article h2").all_text_contents() == ["first.txt", "last.txt"]
         assert "Omitidos: 1" in page.locator("#status").inner_text()
-        page.clock.install()
+        page.clock.install(time="2026-01-01T10:00:00Z")
+        page.clock.pause_at("2026-01-01T10:01:00Z")
         page.locator("#play").click()
-        page.clock.pause_at(page.evaluate("new Date(Date.now() + 50).toISOString()"))
         first = page.locator("#range").inner_text()
         def capture():
             return page.locator("#clip").screenshot()
