@@ -53,8 +53,8 @@
   output { min-width: 5rem }
 </style>
 <header>
-  <h1>Gargantua’s Hoard</h1><span id="repo">Lector de repositorios</span>
-  <button id="open" class="primary">Abrir carpeta</button>
+  <h1>Gargantua’s Hoard</h1><span id="repo">Carpeta base sin seleccionar</span>
+  <button id="open" class="primary">Elegir carpeta base…</button>
   <button id="save" disabled>Exportar .txt</button>
   <input type="file" id="picker" webkitdirectory multiple hidden>
 </header>
@@ -71,7 +71,7 @@
   <div class="row"><button id="apply" disabled>Aplicar filtros</button><span id="omitted"></span></div>
 </details>
 <main id="reader" tabindex="0" aria-label="Contenido del repositorio">
-  <div id="intro"><h2>Leer un repositorio</h2><p>Abre su carpeta para recorrer los archivos de texto en orden de ruta.</p></div>
+  <div id="intro"><h2>Leer un repositorio</h2><p>Elige su carpeta base en el explorador. Las rutas se mostrarán desde esa carpeta.</p></div>
   <div id="route" hidden></div>
   <div id="viewport" hidden><div id="clip"><div id="paper"></div></div></div>
 </main>
@@ -311,7 +311,8 @@
     el("route").hidden = el("viewport").hidden = true;
     el("range").textContent = "";
     page = 0;
-    el("repo").textContent = rootName;
+    el("repo").textContent = "Carpeta base · " + rootName;
+    el("open").textContent = "Cambiar carpeta base…";
     el("omitted").textContent = "";
     el("status").textContent = "Leyendo archivos…";
     let skipped = 0, failed = 0;
@@ -369,7 +370,9 @@
   el("open").onclick = async () => {
     if (window.showDirectoryPicker) {
       try {
-        const selected = await window.showDirectoryPicker();
+        const pickerOptions = {id: "gargantua-base", mode: "read"};
+        if (directory) pickerOptions.startIn = directory;
+        const selected = await window.showDirectoryPicker(pickerOptions);
         resetTree();
         directory = selected;
         pickedFiles = null;

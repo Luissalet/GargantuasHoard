@@ -40,12 +40,26 @@ def test_exclusion_explorer(tmp_path, native):
                 await writer.write(path);
                 await writer.close();
               }
-              window.showDirectoryPicker = () => Promise.resolve(root);
+              window.showDirectoryPicker = options => {
+                if (options.startIn === root) {
+                  window.reopenedAtBase = true;
+                  throw new DOMException("Cancelled", "AbortError");
+                }
+                return Promise.resolve(root);
+              };
             }""", files)
-            page.get_by_role("button", name="Abrir carpeta").click()
+            page.get_by_role("button", name="Elegir carpeta base…").click()
         else:
-            page.locator("#picker").set_input_files(repo)
+            page.evaluate("window.showDirectoryPicker = undefined")
+            with page.expect_file_chooser() as chooser:
+                page.get_by_role("button", name="Elegir carpeta base…").click()
+            chooser.value.set_files(repo)
         page.locator("#apply:enabled").wait_for(state="attached")
+        assert page.locator("#repo").inner_text() == "Carpeta base · example"
+        if native:
+            page.get_by_role("button", name="Cambiar carpeta base…").click()
+            assert page.evaluate("window.reopenedAtBase")
+            assert page.locator("#repo").inner_text() == "Carpeta base · example"
         page.locator("summary").click()
         def box(path):
             return page.get_by_role("checkbox", name="Excluir " + path, exact=True)
@@ -85,7 +99,7 @@ def test_exclusion_explorer(tmp_path, native):
         (another / "cache").write_text("excluded by name again")
         (another / "visible.txt").write_text("ok")
         page.locator("#picker").set_input_files(another)
-        page.wait_for_function("document.querySelector('#repo').textContent === 'another' && !document.querySelector('#apply').disabled")
+        page.wait_for_function("document.querySelector('#repo').textContent === 'Carpeta base · another' && !document.querySelector('#apply').disabled")
         assert paths.all_text_contents() == ["visible.txt"] and box("cache").is_checked()
         browser.close()
 
