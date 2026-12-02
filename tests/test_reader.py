@@ -1,9 +1,93 @@
 import re
+import pytest
 from io import BytesIO
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 from PIL import Image, ImageChops
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_exclusion_explorer(tmp_path, native):
+    repo = tmp_path / "example"
+    files = ["a/shared.txt", "a/keep.txt", "b/shared.txt", "cache/nested/inside.txt",
+             "b/cache/private.txt", "root, copy.txt"]
+    for path in files:
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(path)
+    with sync_playwright() as pw:
+        edge = Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
+        browser = pw.chromium.launch(executable_path=str(edge) if edge.exists() else None)
+        page = browser.new_page()
+        entry = Path(__file__).resolve().parents[1] / "index.html"
+        url = entry.as_uri()
+        if native:
+            url = "http://localhost/reader"
+            page.route(url, lambda route: route.fulfill(path=entry, content_type="text/html; charset=utf-8"))
+        page.goto(url + "#exclude=cache&exclude_path=root%2C+copy.txt")
+        if native:
+            page.evaluate("""async paths => {
+              const store = await navigator.storage.getDirectory();
+              const root = await store.getDirectoryHandle("example", {create:true});
+              for (const path of paths) {
+                let dir = root;
+                const parts = path.split("/");
+                const name = parts.pop();
+                for (const part of parts) dir = await dir.getDirectoryHandle(part, {create:true});
+                const file = await dir.getFileHandle(name, {create:true});
+                const writer = await file.createWritable();
+                await writer.write(path);
+                await writer.close();
+              }
+              window.showDirectoryPicker = () => Promise.resolve(root);
+            }""", files)
+            page.get_by_role("button", name="Abrir carpeta").click()
+        else:
+            page.locator("#picker").set_input_files(repo)
+        page.locator("#apply:enabled").wait_for(state="attached")
+        page.locator("summary").click()
+        def box(path):
+            return page.get_by_role("checkbox", name="Excluir " + path, exact=True)
+        def expand(path):
+            page.get_by_role("button", name="Expandir " + path, exact=True).click()
+        def apply():
+            page.locator("#apply").click()
+            page.locator("#apply:enabled").wait_for()
+        paths = page.locator("article h2")
+        assert sorted(paths.all_text_contents()) == ["a/keep.txt", "a/shared.txt", "b/shared.txt"]
+        assert box("root, copy.txt").is_checked() and box("cache").is_checked()
+        expand("a")
+        box("a/shared.txt").check()
+        assert box("a").evaluate("box => box.indeterminate")
+        box("root, copy.txt").uncheck()
+        box("cache").uncheck()
+        expand("cache")
+        expand("cache/nested")
+        box("cache/nested/inside.txt").wait_for()
+        apply()
+        assert sorted(paths.all_text_contents()) == ["a/keep.txt", "b/shared.txt", "cache/nested/inside.txt", "root, copy.txt"]
+        box("a").check()
+        apply()
+        with page.expect_download() as downloaded:
+            page.locator("#save").click()
+        text = Path(downloaded.value.path()).read_text(encoding="utf-8")
+        assert "a/keep.txt" not in text and "b/shared.txt" in text
+        box("a").uncheck()
+        expand("a")
+        assert box("a/shared.txt").is_checked()
+        box("a/shared.txt").uncheck()
+        page.locator("#rules").fill("cache, shared.txt")
+        apply()
+        assert sorted(paths.all_text_contents()) == ["a/keep.txt", "cache/nested/inside.txt", "root, copy.txt"]
+        another = tmp_path / "another"
+        another.mkdir()
+        (another / "cache").write_text("excluded by name again")
+        (another / "visible.txt").write_text("ok")
+        page.locator("#picker").set_input_files(another)
+        page.wait_for_function("document.querySelector('#repo').textContent === 'another' && !document.querySelector('#apply').disabled")
+        assert paths.all_text_contents() == ["visible.txt"] and box("cache").is_checked()
+        browser.close()
 
 
 def test_capture_sequence(tmp_path):

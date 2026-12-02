@@ -7,11 +7,13 @@ server = FastMCP("Gargantua's Hoard")
 
 
 @server.tool()
-def prepare_reader(exclude: list[str] | None = None) -> str:
-    """Return a portable local reader link. Optionally replace the default exclusion list."""
+def prepare_reader(exclude: list[str] | None = None, exclude_paths: list[str] | None = None) -> str:
+    """Prepare a reader link with global exclusion names and exact repo-relative paths."""
     url = Path(__file__).with_name("index.html").resolve().as_uri()
-    if exclude is not None:
-        url += "#" + urlencode({"exclude": ", ".join(exclude)})
+    options = [] if exclude is None else [("exclude", ", ".join(exclude))]
+    options.extend(("exclude_path", path) for path in exclude_paths or [])
+    if options:
+        url += "#" + urlencode(options)
     return url
 
 

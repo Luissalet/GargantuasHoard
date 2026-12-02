@@ -17,7 +17,20 @@
   button:disabled { opacity: .48; cursor: default }
   .primary { color: #1c2317; background: #c7de97; border-color: #c7de97; font-weight: 600 }
   :focus-visible { outline: 2px solid #deefa8; outline-offset: 3px }
-  details { border-bottom: 1px solid #444a42; max-height: 36vh; overflow: auto }
+  details { border-bottom: 1px solid #444a42; max-height: 54vh; overflow: auto }
+  .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin: .65rem 0 }
+  .filters h2 { font-size: .95rem; margin: 0 0 .25rem }
+  #tree { max-height: 24vh; overflow: auto; border: 1px solid #4d554b; padding: .3rem; border-radius: 5px }
+  #tree ul { list-style: none; padding: 0; margin: 0 }
+  #tree ul ul { padding-inline-start: 1.15rem; border-left: 1px solid #555d51; margin-left: .65rem }
+  .node { display: flex; align-items: center; min-height: 1.8rem }
+  .node:hover { background: #30362e }
+  .node button { padding: 0; width: 1.75rem; align-self: stretch; flex: none; border: 0; background: transparent }
+  .node label { display: flex; align-items: center; gap: .45rem; flex: 1; cursor: pointer; overflow-wrap: anywhere }
+  .node input { flex: none }
+  .node.file { padding-left: 1.75rem }
+  .node small { color: #b7c8a9; white-space: nowrap }
+  @media (max-width: 650px) { .filters { grid-template-columns: 1fr } }
   summary { cursor: pointer; width: fit-content }
   textarea { display: block; width: min(100%, 56rem); margin: .4rem 0; padding: .45rem .7rem; resize: vertical }
   label, #status, #omitted { color: #c6cdc2; font-size: .9rem }
@@ -45,10 +58,16 @@
   <button id="save" disabled>Exportar .txt</button>
   <input type="file" id="picker" webkitdirectory multiple hidden>
 </header>
-<details>
+<details id="filters">
   <summary>Exclusiones</summary>
+  <div class="filters">
+  <section><h2 id="tree-heading">Marca las rutas que quieres excluir</h2>
+    <div id="tree" role="group" aria-labelledby="tree-heading">Abre una carpeta para ver sus archivos.</div>
+  </section>
+  <section><h2>Excluir por nombre</h2>
   <label for="rules">Nombres de carpetas o archivos, separados por comas. Se aplican a cualquier profundidad.</label>
   <textarea id="rules" rows="2" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
+  </section></div>
   <div class="row"><button id="apply" disabled>Aplicar filtros</button><span id="omitted"></span></div>
 </details>
 <main id="reader" tabindex="0" aria-label="Contenido del repositorio">
@@ -66,9 +85,21 @@
 <script>
   "use strict";
   const el = id => document.getElementById(id);
-  const initialRules = new URLSearchParams(location.hash.slice(1)).get("exclude");
+  const options = new URLSearchParams(location.hash.slice(1));
+  const initialRules = options.get("exclude");
   if (initialRules !== null) el("rules").value = initialRules;
   let directory, pickedFiles, rootName, timer = 0, entries = [];
+  const excludedPaths = new Set(options.getAll("exclude_path"));
+  const includedPaths = new Set();
+  const expanded = new Set();
+  const branches = new Map();
+  let scanVersion = 0;
+  function isExcluded(path, name, names) {
+    return excludedPaths.has(path) || (names.has(name) && !includedPaths.has(path));
+  }
+  function nameRules() {
+    return new Set(el("rules").value.split(/[,\n]/).map(s => s.trim()).filter(Boolean));
+  }
   let page = 0, capacity = 0, totalRows = 0, loading = false;
   const lineHeight = 24, overlap = 5, delay = 2000;
   const pageCount = () => capacity > overlap ? 1 + Math.ceil(Math.max(0, totalRows - capacity) / (capacity - overlap)) : 0;
@@ -129,11 +160,127 @@
     }, delay);
   };
 
-  async function* walk(folder, prefix, excluded) {
+  function register(parent, name, folder) {
+    if (!branches.has(parent)) branches.set(parent, new Map());
+    branches.get(parent).set(name, folder);
+    return parent ? parent + "/" + name : name;
+  }
+
+  function renderTree() {
+    if (!rootName) return;
+    const names = nameRules();
+    const partial = new Set();
+    for (const path of excludedPaths) {
+      for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) partial.add(path.slice(0, i));
+    }
+    const active = document.activeElement;
+    function list(parent) {
+      const ul = document.createElement("ul");
+      const children = [...(branches.get(parent) || [])].sort(([a, ad], [b, bd]) =>
+        Number(bd) - Number(ad) || a.localeCompare(b, "es", {numeric: true}));
+      for (const [name, folder] of children) {
+        const path = parent ? parent + "/" + name : name;
+        const li = document.createElement("li");
+        const row = document.createElement("div");
+        row.className = folder ? "node" : "node file";
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.dataset.path = path;
+        box.setAttribute("aria-label", "Excluir " + path);
+        box.checked = isExcluded(path, name, names);
+        box.indeterminate = folder && !box.checked && partial.has(path);
+        label.append(box, document.createTextNode(name));
+        if (names.has(name)) {
+          const reason = document.createElement("small");
+          reason.textContent = includedPaths.has(path) ? "incluido aquí" : "por nombre";
+          label.append(reason);
+        }
+        if (folder) {
+          const toggle = document.createElement("button");
+          const open = expanded.has(path) && !box.checked;
+          toggle.textContent = open ? "▾" : "▸";
+          toggle.dataset.path = path;
+          toggle.setAttribute("aria-label", (open ? "Contraer " : "Expandir ") + path);
+          toggle.setAttribute("aria-expanded", String(open));
+          toggle.disabled = box.checked;
+          row.append(toggle);
+          if (open && branches.get(path)?.size) li.append(list(path));
+          else if (open) {
+            const note = document.createElement("small");
+            note.textContent = branches.has(path) ? "Carpeta vacía" : "Leyendo carpeta…";
+            li.append(note);
+          }
+        }
+        row.append(label);
+        li.prepend(row);
+        ul.append(li);
+      }
+      return ul;
+    }
+    const tree = el("tree");
+    const scroll = tree.scrollTop;
+    tree.replaceChildren(branches.get("")?.size ? list("") : "Esta carpeta está vacía.");
+    if (active?.dataset.path) {
+      tree.querySelector(active.tagName + '[data-path="' + CSS.escape(active.dataset.path) + '"]')?.focus({preventScroll:true});
+    }
+    tree.scrollTop = scroll;
+  }
+  async function readBranch(path, version) {
+    const children = new Map();
+    if (directory) {
+      let folder = directory;
+      for (const part of path.split("/")) folder = await folder.getDirectoryHandle(part);
+      for await (const item of folder.values()) children.set(item.name, item.kind === "directory");
+    } else {
+      const prefix = path + "/";
+      for (const item of pickedFiles) {
+        if (!item.path.startsWith(prefix)) continue;
+        const rest = item.path.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        children.set(slash < 0 ? rest : rest.slice(0, slash), slash >= 0);
+      }
+    }
+    if (version === scanVersion) branches.set(path, children);
+  }
+  el("tree").onclick = async event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const path = button.dataset.path;
+    if (expanded.has(path)) expanded.delete(path);
+    else expanded.add(path);
+    renderTree();
+    if (expanded.has(path) && !branches.has(path)) {
+      const version = scanVersion;
+      try { await readBranch(path, version); }
+      catch {
+        if (version !== scanVersion) return;
+        expanded.delete(path);
+        el("omitted").textContent = "No se pudo abrir " + path;
+      }
+      if (version === scanVersion) renderTree();
+    }
+  };
+  el("tree").onchange = event => {
+    const box = event.target;
+    const path = box.dataset.path;
+    const byName = nameRules().has(path.split("/").pop());
+    excludedPaths.delete(path);
+    includedPaths.delete(path);
+    if (box.checked && !byName) excludedPaths.add(path);
+    if (!box.checked && byName) includedPaths.add(path);
+    if (box.checked) expanded.delete(path);
+    renderTree();
+  };
+  el("rules").oninput = renderTree;
+  el("filters").ontoggle = () => { if (el("filters").open) pause(); };
+
+  async function* walk(folder, parent, excluded) {
+    branches.set(parent, new Map());
     for await (const handle of folder.values()) {
-      if (excluded.has(handle.name)) continue;
-      const path = prefix + handle.name;
-      if (handle.kind === "directory") yield* walk(handle, path + "/", excluded);
+      const path = register(parent, handle.name, handle.kind === "directory");
+      if (isExcluded(path, handle.name, excluded)) continue;
+      if (handle.kind === "directory") yield* walk(handle, path, excluded);
       else yield { path, getFile: () => handle.getFile() };
     }
   }
@@ -154,7 +301,10 @@
     pause();
     loading = true;
     for (const id of ["prev", "next", "open", "apply", "rules", "play", "save"]) el(id).disabled = true;
-    const excluded = new Set(el("rules").value.split(/[,\n]/).map(s => s.trim()).filter(Boolean));
+    const excluded = nameRules();
+    scanVersion++;
+    branches.clear();
+    el("tree").inert = true;
     entries = [];
     el("paper").replaceChildren();
     el("intro").hidden = true;
@@ -171,7 +321,13 @@
         for await (const item of walk(directory, "", excluded)) candidates.push(item);
       } else {
         for (const item of pickedFiles) {
-          if (!item.path.split("/").some(part => excluded.has(part))) candidates.push(item);
+          let parent = "";
+          const parts = item.path.split("/");
+          const blocked = parts.some((name, index) => {
+            parent = register(parent, name, index < parts.length - 1);
+            return isExcluded(parent, name, excluded);
+          });
+          if (!blocked) candidates.push(item);
         }
       }
       candidates.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
@@ -202,6 +358,9 @@
       el("status").textContent = "No se pudo leer la carpeta. " + error.message;
     } finally {
       loading = false;
+      for (const path of expanded) if (!branches.has(path)) expanded.delete(path);
+      el("tree").inert = false;
+      renderTree();
       measure();
       el("open").disabled = el("apply").disabled = el("rules").disabled = false;
     }
@@ -210,7 +369,9 @@
   el("open").onclick = async () => {
     if (window.showDirectoryPicker) {
       try {
-        directory = await window.showDirectoryPicker();
+        const selected = await window.showDirectoryPicker();
+        resetTree();
+        directory = selected;
         pickedFiles = null;
         rootName = directory.name;
         await load();
@@ -221,9 +382,15 @@
     }
     el("picker").click();
   };
+  function resetTree() {
+    if (rootName) excludedPaths.clear();
+    includedPaths.clear();
+    expanded.clear();
+  }
   el("picker").onchange = async event => {
     const files = Array.from(event.target.files);
     if (!files.length) return;
+    resetTree();
     directory = null;
     pickedFiles = files.map(file => ({
       path: file.webkitRelativePath.split("/").slice(1).join("/"),
