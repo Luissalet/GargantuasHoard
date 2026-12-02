@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gargantua’s Hoard · Lector de repositorios</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 "Segoe UI", sans-serif; background: #171a18; color: #efefe7 }
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+  header, footer, details { padding: .8rem clamp(1rem, 3vw, 3rem); background: #212521 }
+  header, footer, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem }
+  header { border-bottom: 1px solid #444a42 }
+  h1 { font: 600 1.65rem Georgia, serif; margin: 0 }
+  #repo { color: #bac2b6; flex: 1; overflow-wrap: anywhere }
+  button, textarea { font: inherit; color: inherit; background: #2e342e; border: 1px solid #61685d; border-radius: 5px }
+  button { cursor: pointer; padding: .35rem .85rem }
+  button:disabled { opacity: .48; cursor: default }
+  .primary { color: #1c2317; background: #c7de97; border-color: #c7de97; font-weight: 600 }
+  :focus-visible { outline: 2px solid #deefa8; outline-offset: 3px }
+  details { border-bottom: 1px solid #444a42; max-height: 36vh; overflow: auto }
+  summary { cursor: pointer; width: fit-content }
+  textarea { display: block; width: min(100%, 56rem); margin: .4rem 0; padding: .45rem .7rem; resize: vertical }
+  label, #status, #omitted { color: #c6cdc2; font-size: .9rem }
+  main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable }
+  #intro { max-width: 39rem; margin: clamp(2rem, 12vh, 8rem) auto; padding: 1rem 2rem }
+  #intro h2 { font: normal clamp(2rem, 5vw, 3.75rem)/1.08 Georgia, serif; margin: 0 0 .7rem }
+  #intro p { color: #c4cabe }
+  main { display: flex; flex-direction: column; padding: 0 clamp(1rem, 3vw, 3rem); overflow: hidden }
+  #route { font: 600 1rem/1.35 Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: .55rem 0; color: #d7e9bc }
+  #viewport { flex: 1; min-height: 0; overflow: clip }
+  #clip { overflow: clip }
+  #paper { position: relative; font: 16px/24px Consolas, monospace; tab-size: 4 }
+  article h2, pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
+  article h2 { color: #d7e9bc; background: #30392b; font-weight: bold }
+  #range { font-variant-numeric: tabular-nums }
+  [hidden] { display: none !important }
+  footer { border-top: 1px solid #444a42 }
+  footer label { display: flex; align-items: center; gap: .5rem }
+  input { accent-color: #c7de97 }
+  output { min-width: 5rem }
+</style>
+<header>
+  <h1>Gargantua’s Hoard</h1><span id="repo">Lector de repositorios</span>
+  <button id="open" class="primary">Abrir carpeta</button>
+  <button id="save" disabled>Exportar .txt</button>
+  <input type="file" id="picker" webkitdirectory multiple hidden>
+</header>
+<details>
+  <summary>Exclusiones</summary>
+  <label for="rules">Nombres de carpetas o archivos, separados por comas. Se aplican a cualquier profundidad.</label>
+  <textarea id="rules" rows="2" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
+  <div class="row"><button id="apply" disabled>Aplicar filtros</button><span id="omitted"></span></div>
+</details>
+<main id="reader" tabindex="0" aria-label="Contenido del repositorio">
+  <div id="intro"><h2>Leer un repositorio</h2><p>Abre su carpeta para recorrer los archivos de texto en orden de ruta.</p></div>
+  <div id="route" hidden></div>
+  <div id="viewport" hidden><div id="clip"><div id="paper"></div></div></div>
+</main>
+<footer>
+  <button id="play" disabled>Iniciar recorrido</button>
+  <button id="prev" disabled>Anterior</button><button id="next" disabled>Siguiente</button>
+  <span id="range"></span>
+  <span id="status" role="status">Sin carpeta seleccionada</span>
+</footer>
+<script id="demo-files" type="application/json">[{"path": ".gitignore", "content": "__pycache__/\n.pytest_cache/\n.venv/\n"}, {"path": "Gargantua.cmd", "content": "@echo off\nsetlocal\nset \"reader=%~dp0index.html\"\nif /i \"%~1\"==\"demo\" set \"reader=%~dp0demo\\Gargantua.html\"\nif not exist \"%reader%\" (\n    echo No se encuentra \"%reader%\". 1>&2\n    exit /b 1\n)\nstart \"\" \"%reader%\"\nexit /b %errorlevel%\n"}, {"path": "README.md", "content": "# Gargantua's Hoard\n\nLector local de repositorios para capturas con Baird. En Windows, haz doble clic en `Gargantua.cmd`, elige la carpeta del repositorio y pulsa **Iniciar recorrido**. También puedes llevar `index.html` al ordenador cuya pantalla captura Baird y abrirlo en Edge o Chrome.\n\nPara ver Gargantua recorriendo su propio código, abre `demo/Gargantua.html` o ejecuta `Gargantua.cmd demo`. La demo inicia el recorrido automáticamente y funciona como un único HTML portátil. Para actualizar su contenido después de modificar el proyecto, ejecuta `python demo/build.py` desde el repositorio. La demo recoge los archivos de texto versionados y omite su propio HTML generado.\n\nCada pantalla permanece dos segundos. Las últimas cinco filas visibles se repiten al comienzo de la siguiente, incluidas las continuaciones de líneas largas. La cabecera identifica el archivo en curso. El pie indica el número de pantalla y el intervalo de filas. **Anterior**, **Siguiente** y **Pausar** permiten cotejar un tramo. La última pantalla queda visible.\n\nEn **Exclusiones** puedes añadir o quitar nombres exactos y aplicar los filtros a todas las subcarpetas. **Exportar .txt** guarda cada ruta relativa seguida de su contenido. El lector admite UTF-8 y UTF-16 con marca de orden de bytes. La selección y el contenido se procesan en el navegador.\n\nHoard Hub descubre la aplicación mediante `faustus-plugin.json` y la arranca bajo demanda con Python. El servidor local también se puede iniciar con `python server.py`. El servidor MCP requiere el paquete Python `mcp` y ofrece `prepare_reader` para preparar un enlace local con exclusiones.\n"}, {"path": "demo/build.py", "content": "\"\"\"Rebuild the portable demo from the working copies of tracked source files.\"\"\"\n\nimport json\nimport subprocess\nfrom pathlib import Path\n\n\nROOT = Path(__file__).resolve().parents[1]\nOUTPUT = ROOT / \"demo\" / \"Gargantua.html\"\nSLOT = '\u003cscript id=\"demo-files\" type=\"application/json\">'\n\n\ndef build():\n    paths = subprocess.check_output([\"git\", \"ls-files\", \"-z\"], cwd=ROOT)\n    files = []\n    for raw in paths.split(b\"\\0\"):\n        if not raw:\n            continue\n        path = ROOT / raw.decode(\"utf-8\")\n        if path == OUTPUT or path.is_symlink() or not path.is_file():\n            continue\n        try:\n            content = path.read_text(encoding=\"utf-8-sig\")\n        except UnicodeDecodeError:\n            continue\n        if \"\\0\" not in content:\n            files.append({\"path\": path.relative_to(ROOT).as_posix(), \"content\": content})\n\n    template = (ROOT / \"index.html\").read_text(encoding=\"utf-8\")\n    marker = SLOT + \"\u003c/script>\"\n    if template.count(marker) != 1:\n        raise ValueError(\"Missing or duplicated demo slot in index.html\")\n    payload = json.dumps(files, ensure_ascii=False).replace(\"\u003c\", \"\\\\u003c\")\n    OUTPUT.write_text(template.replace(marker, SLOT + payload + \"\u003c/script>\"),\n                      encoding=\"utf-8\", newline=\"\\n\")\n\n\nif __name__ == \"__main__\":\n    build()\n"}, {"path": "faustus-plugin.json", "content": "{\n  \"schema\": 1,\n  \"id\": \"gargantua\",\n  \"name\": \"Gargantua's Hoard\",\n  \"purpose\": \"Presenta repositorios por pantallas para capturarlos con Baird.\",\n  \"capabilities\": [\"repository-reader\", \"overlapping-pages\", \"text-export\"],\n  \"placeholders\": [\"GARGANTUA_DIR\", \"APP_URL\", \"PYTHON\"],\n  \"defaults\": {\"APP_URL\": \"http://127.0.0.1:5284\", \"PYTHON\": \"python\"},\n  \"app\": {\n    \"url_default\": \"http://127.0.0.1:5284\",\n    \"ui_url\": \"{APP_URL}\",\n    \"health\": {\"path\": \"/api/health\", \"expect\": {\"service\": \"gargantuas-hoard\"}},\n    \"identify\": {\"service\": [\"gargantuas-hoard\"], \"title\": [\"gargantua\"]},\n    \"launch_hint\": {\n      \"kind\": \"process\", \"executable\": \"{PYTHON}\", \"argv\": [\"server.py\"],\n      \"cwd\": \"{GARGANTUA_DIR}\",\n      \"readiness\": {\"url\": \"{APP_URL}/api/health\", \"timeout_s\": 15}\n    }\n  },\n  \"mcp\": {\"transport\": \"stdio\", \"command\": \"{PYTHON}\", \"args\": [\"{GARGANTUA_DIR}/mcp_server.py\"], \"env\": {}},\n  \"x-family\": {\"auto_start\": false}\n}\n"}, {"path": "index.html", "content": "\u003c!doctype html>\n\u003chtml lang=\"es\">\n\u003cmeta charset=\"utf-8\">\n\u003cmeta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\u003ctitle>Gargantua’s Hoard · Lector de repositorios\u003c/title>\n\u003cstyle>\n  :root { color-scheme: dark; font: 16px/1.5 \"Segoe UI\", sans-serif; background: #171a18; color: #efefe7 }\n  * { box-sizing: border-box }\n  body { margin: 0; height: 100dvh; display: flex; flex-direction: column }\n  header, footer, details { padding: .8rem clamp(1rem, 3vw, 3rem); background: #212521 }\n  header, footer, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem }\n  header { border-bottom: 1px solid #444a42 }\n  h1 { font: 600 1.65rem Georgia, serif; margin: 0 }\n  #repo { color: #bac2b6; flex: 1; overflow-wrap: anywhere }\n  button, textarea { font: inherit; color: inherit; background: #2e342e; border: 1px solid #61685d; border-radius: 5px }\n  button { cursor: pointer; padding: .35rem .85rem }\n  button:disabled { opacity: .48; cursor: default }\n  .primary { color: #1c2317; background: #c7de97; border-color: #c7de97; font-weight: 600 }\n  :focus-visible { outline: 2px solid #deefa8; outline-offset: 3px }\n  details { border-bottom: 1px solid #444a42; max-height: 36vh; overflow: auto }\n  summary { cursor: pointer; width: fit-content }\n  textarea { display: block; width: min(100%, 56rem); margin: .4rem 0; padding: .45rem .7rem; resize: vertical }\n  label, #status, #omitted { color: #c6cdc2; font-size: .9rem }\n  main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable }\n  #intro { max-width: 39rem; margin: clamp(2rem, 12vh, 8rem) auto; padding: 1rem 2rem }\n  #intro h2 { font: normal clamp(2rem, 5vw, 3.75rem)/1.08 Georgia, serif; margin: 0 0 .7rem }\n  #intro p { color: #c4cabe }\n  main { display: flex; flex-direction: column; padding: 0 clamp(1rem, 3vw, 3rem); overflow: hidden }\n  #route { font: 600 1rem/1.35 Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: .55rem 0; color: #d7e9bc }\n  #viewport { flex: 1; min-height: 0; overflow: clip }\n  #clip { overflow: clip }\n  #paper { position: relative; font: 16px/24px Consolas, monospace; tab-size: 4 }\n  article h2, pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }\n  article h2 { color: #d7e9bc; background: #30392b; font-weight: bold }\n  #range { font-variant-numeric: tabular-nums }\n  [hidden] { display: none !important }\n  footer { border-top: 1px solid #444a42 }\n  footer label { display: flex; align-items: center; gap: .5rem }\n  input { accent-color: #c7de97 }\n  output { min-width: 5rem }\n\u003c/style>\n\u003cheader>\n  \u003ch1>Gargantua’s Hoard\u003c/h1>\u003cspan id=\"repo\">Lector de repositorios\u003c/span>\n  \u003cbutton id=\"open\" class=\"primary\">Abrir carpeta\u003c/button>\n  \u003cbutton id=\"save\" disabled>Exportar .txt\u003c/button>\n  \u003cinput type=\"file\" id=\"picker\" webkitdirectory multiple hidden>\n\u003c/header>\n\u003cdetails>\n  \u003csummary>Exclusiones\u003c/summary>\n  \u003clabel for=\"rules\">Nombres de carpetas o archivos, separados por comas. Se aplican a cualquier profundidad.\u003c/label>\n  \u003ctextarea id=\"rules\" rows=\"2\" spellcheck=\"false\">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local\u003c/textarea>\n  \u003cdiv class=\"row\">\u003cbutton id=\"apply\" disabled>Aplicar filtros\u003c/button>\u003cspan id=\"omitted\">\u003c/span>\u003c/div>\n\u003c/details>\n\u003cmain id=\"reader\" tabindex=\"0\" aria-label=\"Contenido del repositorio\">\n  \u003cdiv id=\"intro\">\u003ch2>Leer un repositorio\u003c/h2>\u003cp>Abre su carpeta para recorrer los archivos de texto en orden de ruta.\u003c/p>\u003c/div>\n  \u003cdiv id=\"route\" hidden>\u003c/div>\n  \u003cdiv id=\"viewport\" hidden>\u003cdiv id=\"clip\">\u003cdiv id=\"paper\">\u003c/div>\u003c/div>\u003c/div>\n\u003c/main>\n\u003cfooter>\n  \u003cbutton id=\"play\" disabled>Iniciar recorrido\u003c/button>\n  \u003cbutton id=\"prev\" disabled>Anterior\u003c/button>\u003cbutton id=\"next\" disabled>Siguiente\u003c/button>\n  \u003cspan id=\"range\">\u003c/span>\n  \u003cspan id=\"status\" role=\"status\">Sin carpeta seleccionada\u003c/span>\n\u003c/footer>\n\u003cscript id=\"demo-files\" type=\"application/json\">\u003c/script>\n\u003cscript>\n  \"use strict\";\n  const el = id => document.getElementById(id);\n  const initialRules = new URLSearchParams(location.hash.slice(1)).get(\"exclude\");\n  if (initialRules !== null) el(\"rules\").value = initialRules;\n  let directory, pickedFiles, rootName, timer = 0, entries = [];\n  let page = 0, capacity = 0, totalRows = 0, loading = false;\n  const lineHeight = 24, overlap = 5, delay = 2000;\n  const pageCount = () => capacity > overlap ? 1 + Math.ceil(Math.max(0, totalRows - capacity) / (capacity - overlap)) : 0;\n\n  function pause() {\n    clearInterval(timer);\n    timer = 0;\n    el(\"play\").textContent = \"Iniciar recorrido\";\n  }\n\n  function displayPage() {\n    if (!entries.length || loading) return;\n    const pages = pageCount();\n    page = Math.max(0, Math.min(page, pages - 1));\n    const start = page * Math.max(0, capacity - overlap);\n    el(\"paper\").style.transform = \"translateY(-\" + start * lineHeight + \"px)\";\n    el(\"clip\").style.height = capacity * lineHeight + \"px\";\n    el(\"range\").textContent = pages\n      ? \"Pantalla \" + (page + 1) + \"/\" + pages + \" · Filas \" + (start + 1) + \"–\" + Math.min(totalRows, start + capacity)\n      : \"Amplía la ventana o cierra las exclusiones para ver seis filas.\";\n    // The pinned path identifies the file at the top even on a continuation.\n    const sections = el(\"paper\").children;\n    let low = 0, high = sections.length;\n    while (low + 1 \u003c high) {\n      const mid = Math.floor((low + high) / 2);\n      if (sections[mid].offsetTop \u003c= start * lineHeight) low = mid;\n      else high = mid;\n    }\n    el(\"route\").title = el(\"route\").textContent = entries[low].path;\n    el(\"prev\").disabled = page === 0;\n    el(\"next\").disabled = page + 1 >= pages;\n    el(\"play\").disabled = pages \u003c 2;\n    if (pages \u003c 2) pause();\n  }\n\n  function measure() {\n    if (!entries.length || loading) return;\n    const oldStart = page * Math.max(0, capacity - overlap);\n    capacity = Math.floor(el(\"viewport\").clientHeight / lineHeight);\n    totalRows = Math.round(el(\"paper\").offsetHeight / lineHeight);\n    page = Math.floor(oldStart / Math.max(1, capacity - overlap));\n    displayPage();\n  }\n  new ResizeObserver(measure).observe(el(\"viewport\"));\n\n  el(\"prev\").onclick = () => { pause(); page--; displayPage(); };\n  el(\"next\").onclick = () => { pause(); page++; displayPage(); };\n  el(\"play\").onclick = () => {\n    if (timer) { pause(); return; }\n    if (page + 1 >= pageCount()) page = 0;\n    displayPage();\n    el(\"play\").textContent = \"Pausar\";\n    timer = setInterval(() => {\n      if (page + 1 >= pageCount()) { pause(); return; }\n      page++;\n      displayPage();\n      if (page + 1 >= pageCount()) pause();\n    }, delay);\n  };\n\n  async function* walk(folder, prefix, excluded) {\n    for await (const handle of folder.values()) {\n      if (excluded.has(handle.name)) continue;\n      const path = prefix + handle.name;\n      if (handle.kind === \"directory\") yield* walk(handle, path + \"/\", excluded);\n      else yield { path, getFile: () => handle.getFile() };\n    }\n  }\n\n  async function readText(file) {\n    const sample = new Uint8Array(await file.slice(0, 8192).arrayBuffer());\n    let encoding = \"utf-8\";\n    if (sample[0] === 255 && sample[1] === 254) encoding = \"utf-16le\";\n    else if (sample[0] === 254 && sample[1] === 255) encoding = \"utf-16be\";\n    else if (sample.some(b => b \u003c 9 || (b > 13 && b \u003c 32))) return null;\n    const decoder = new TextDecoder(encoding, { fatal: true });\n    const bytes = await file.arrayBuffer();\n    try { return decoder.decode(bytes); }\n    catch { return null; }\n  }\n\n  async function load() {\n    pause();\n    loading = true;\n    for (const id of [\"prev\", \"next\", \"open\", \"apply\", \"rules\", \"play\", \"save\"]) el(id).disabled = true;\n    const excluded = new Set(el(\"rules\").value.split(/[,\\n]/).map(s => s.trim()).filter(Boolean));\n    entries = [];\n    el(\"paper\").replaceChildren();\n    el(\"intro\").hidden = true;\n    el(\"route\").hidden = el(\"viewport\").hidden = true;\n    el(\"range\").textContent = \"\";\n    page = 0;\n    el(\"repo\").textContent = rootName;\n    el(\"omitted\").textContent = \"\";\n    el(\"status\").textContent = \"Leyendo archivos…\";\n    let skipped = 0, failed = 0;\n    try {\n      let candidates = [];\n      if (directory) {\n        for await (const item of walk(directory, \"\", excluded)) candidates.push(item);\n      } else {\n        for (const item of pickedFiles) {\n          if (!item.path.split(\"/\").some(part => excluded.has(part))) candidates.push(item);\n        }\n      }\n      candidates.sort((a, b) => a.path \u003c b.path ? -1 : Number(a.path > b.path));\n      for (const item of candidates) {\n        let content;\n        try { content = await readText(await item.getFile()); }\n        catch { failed++; continue; }\n        if (content === null) { skipped++; continue; }\n        entries.push({path: item.path, content});\n        const section = document.createElement(\"article\");\n        const title = document.createElement(\"h2\");\n        const body = document.createElement(\"pre\");\n        title.textContent = item.path;\n        title.dir = \"auto\";\n        body.textContent = content + \"\\u200b\";\n        section.append(title, body);\n        el(\"paper\").append(section);\n      }\n      el(\"status\").textContent = entries.length + \" archivos de texto\";\n      el(\"route\").hidden = el(\"viewport\").hidden = !entries.length;\n      el(\"route\").textContent = entries[0]?.path || \"\";\n      el(\"omitted\").textContent = skipped + \" binarios o de codificación no admitida · \" + failed + \" errores de lectura\";\n      if (failed || skipped) el(\"status\").textContent += \" · Omitidos: \" + (failed + skipped);\n      el(\"play\").disabled = el(\"save\").disabled = !entries.length;\n    } catch (error) {\n      entries = [];\n      el(\"paper\").replaceChildren();\n      el(\"status\").textContent = \"No se pudo leer la carpeta. \" + error.message;\n    } finally {\n      loading = false;\n      measure();\n      el(\"open\").disabled = el(\"apply\").disabled = el(\"rules\").disabled = false;\n    }\n  }\n\n  el(\"open\").onclick = async () => {\n    if (window.showDirectoryPicker) {\n      try {\n        directory = await window.showDirectoryPicker();\n        pickedFiles = null;\n        rootName = directory.name;\n        await load();\n        return;\n      } catch (error) {\n        if (error.name === \"AbortError\") return;\n      }\n    }\n    el(\"picker\").click();\n  };\n  el(\"picker\").onchange = async event => {\n    const files = Array.from(event.target.files);\n    if (!files.length) return;\n    directory = null;\n    pickedFiles = files.map(file => ({\n      path: file.webkitRelativePath.split(\"/\").slice(1).join(\"/\"),\n      getFile: () => file\n    }));\n    rootName = files[0].webkitRelativePath.split(\"/\")[0];\n    event.target.value = \"\";\n    await load();\n  };\n  el(\"apply\").onclick = load;\n  el(\"save\").onclick = () => {\n    const parts = entries.flatMap(({path, content}) => [path, \"\\n\", content, \"\\n\\n\"]);\n    const url = URL.createObjectURL(new Blob(parts, {type: \"text/plain;charset=utf-8\"}));\n    const link = document.createElement(\"a\");\n    link.href = url;\n    link.download = rootName + \"-hoard.txt\";\n    link.click();\n    setTimeout(() => URL.revokeObjectURL(url), 60000);\n  };\n\n  const demo = el(\"demo-files\").textContent;\n  if (demo) {\n    rootName = \"Demo · Gargantua’s Hoard\";\n    pickedFiles = JSON.parse(demo).map(({path, content}) => ({\n      path, getFile: () => new Blob([content])\n    }));\n    load().then(() => el(\"play\").click());\n  }\n\u003c/script>\n\u003c/html>\n"}, {"path": "mcp_server.py", "content": "from pathlib import Path\nfrom urllib.parse import urlencode\n\nfrom mcp.server.fastmcp import FastMCP\n\nserver = FastMCP(\"Gargantua's Hoard\")\n\n\n@server.tool()\ndef prepare_reader(exclude: list[str] | None = None) -> str:\n    \"\"\"Return a portable local reader link. Optionally replace the default exclusion list.\"\"\"\n    url = Path(__file__).with_name(\"index.html\").resolve().as_uri()\n    if exclude is not None:\n        url += \"#\" + urlencode({\"exclude\": \", \".join(exclude)})\n    return url\n\n\nif __name__ == \"__main__\":\n    server.run()\n"}, {"path": "server.py", "content": "\"\"\"Serve only the reader and its health endpoint on loopback.\"\"\"\n\nimport argparse\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom pathlib import Path\nfrom urllib.parse import urlsplit\n\n\nclass ReaderHandler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        path = urlsplit(self.path).path\n        if path in (\"/\", \"/index.html\"):\n            body = Path(__file__).with_name(\"index.html\").read_bytes()\n            mime = \"text/html; charset=utf-8\"\n        elif path == \"/api/health\":\n            body = b'{\"ok\":true,\"service\":\"gargantuas-hoard\"}'\n            mime = \"application/json\"\n        else:\n            self.send_error(404)\n            return\n        self.send_response(200)\n        self.send_header(\"Content-Type\", mime)\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\n\n\nif __name__ == \"__main__\":\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\"--port\", type=int, default=5284)\n    args = parser.parse_args()\n    with ThreadingHTTPServer((\"127.0.0.1\", args.port), ReaderHandler) as server:\n        server.serve_forever()\n"}, {"path": "tests/test_reader.py", "content": "import re\nfrom io import BytesIO\nfrom pathlib import Path\n\nfrom playwright.sync_api import sync_playwright\nfrom PIL import Image, ImageChops\n\n\ndef test_capture_sequence(tmp_path):\n    repo = tmp_path / \"example\"\n    repo.mkdir()\n    (repo / \".github\").mkdir()\n    (repo / \".github\" / \"hidden.yml\").write_text(\"ignored\")\n    (repo / \"first.txt\").write_text(\"\\n\".join(f\"row {i}\" for i in range(63)))\n    (repo / \"last.txt\").write_text(\"wrapped \" * 120 + \"\\nEND\")\n    (repo / \"binary\").write_bytes(b\"\\0\\xff\")\n    with sync_playwright() as pw:\n        edge = Path(\"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe\")\n        browser = pw.chromium.launch(executable_path=str(edge) if edge.exists() else None)\n        page = browser.new_page(viewport={\"width\": 900, \"height\": 640})\n        page.goto((Path(__file__).resolve().parents[1] / \"index.html\").as_uri())\n        page.locator(\"#picker\").set_input_files(repo)\n        page.wait_for_selector(\"#play:enabled\")\n        assert page.locator(\"article h2\").all_text_contents() == [\"first.txt\", \"last.txt\"]\n        assert \"Omitidos: 1\" in page.locator(\"#status\").inner_text()\n        page.clock.install()\n        page.locator(\"#play\").click()\n        page.clock.pause_at(page.evaluate(\"new Date(Date.now() + 50).toISOString()\"))\n        first = page.locator(\"#range\").inner_text()\n        def capture():\n            return page.locator(\"#clip\").screenshot()\n        before = capture()\n        page.clock.run_for(1800)\n        assert first == page.locator(\"#range\").inner_text()\n        page.clock.run_for(200)\n        def label():\n            return [int(n) for n in re.findall(r\"\\d+\", page.locator(\"#range\").inner_text())]\n        number, pages, start, end = label()\n        assert number == 2 and int(first.split(\"–\")[-1]) - start + 1 == 5\n        # Inspect actual pixels, including whitespace, rather than only the counter.\n        old, new = (Image.open(BytesIO(img)).convert(\"RGB\") for img in (before, capture()))\n        offset = (start - 1) * 24\n        assert ImageChops.difference(old.crop((0, offset, old.width, offset + 120)),\n                                     new.crop((0, 0, new.width, 120))).getbbox() is None\n        while number \u003c pages:\n            page.clock.run_for(2000)\n            number, pages, next_start, next_end = label()\n            assert next_start == end - 4\n            end = next_end\n        assert page.locator(\"#play\").inner_text() == \"Iniciar recorrido\"\n        assert page.locator(\"#next\").is_disabled()\n        assert page.locator(\"#paper pre\").last.inner_text().rstrip(\"\\u200b\").endswith(\"END\")\n        with page.expect_download() as downloaded:\n            page.locator(\"#save\").click()\n        output = Path(downloaded.value.path()).read_text(encoding=\"utf-8\")\n        assert output.startswith(\"first.txt\\nrow 0\") and output.endswith(\"END\\n\\n\")\n        page.locator(\"summary\").click()\n        page.locator(\"#rules\").fill(\"first.txt\")\n        page.locator(\"#apply\").click()\n        page.wait_for_selector(\"#apply:enabled\")\n        assert \"first.txt\" not in page.locator(\"article h2\").all_text_contents()\n        browser.close()\n\n\ndef test_portable_demo_plays_its_own_sources():\n    root = Path(__file__).resolve().parents[1]\n    with sync_playwright() as pw:\n        edge = Path(\"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe\")\n        browser = pw.chromium.launch(executable_path=str(edge) if edge.exists() else None)\n        page = browser.new_page(viewport={\"width\": 900, \"height\": 640}, offline=True)\n        page.clock.install(time=\"2026-01-01T10:00:00Z\")\n        page.clock.pause_at(\"2026-01-01T10:01:00Z\")\n        page.goto((root / \"demo\" / \"Gargantua.html\").as_uri())\n        page.wait_for_function(\"document.querySelector('#play').textContent === 'Pausar'\")\n        paths = page.locator(\"article h2\").all_text_contents()\n        assert {\"Gargantua.cmd\", \"index.html\", \"server.py\", \"tests/test_reader.py\"} \u003c= set(paths)\n        assert \"demo/Gargantua.html\" not in paths\n        for item, content in zip(paths, page.locator(\"article pre\").all_text_contents(), strict=True):\n            assert content == (root / item).read_text(encoding=\"utf-8-sig\") + \"\\u200b\"\n\n        def page_range():\n            return list(map(int, re.findall(r\"\\d+\", page.locator(\"#range\").inner_text())))\n\n        first = page_range()\n        assert first[0] == 1\n        page.clock.run_for(1999)\n        assert page_range() == first\n        page.clock.run_for(1)\n        second = page_range()\n        assert second[0] == 2 and second[2] == first[3] - 4\n        page.clock.run_for(2000 * (second[1] - 2))\n        assert page.locator(\"#next\").is_disabled()\n        assert page.locator(\"#play\").inner_text() == \"Iniciar recorrido\"\n        browser.close()\n"}]</script>
+<script>
+  "use strict";
+  const el = id => document.getElementById(id);
+  const initialRules = new URLSearchParams(location.hash.slice(1)).get("exclude");
+  if (initialRules !== null) el("rules").value = initialRules;
+  let directory, pickedFiles, rootName, timer = 0, entries = [];
+  let page = 0, capacity = 0, totalRows = 0, loading = false;
+  const lineHeight = 24, overlap = 5, delay = 2000;
+  const pageCount = () => capacity > overlap ? 1 + Math.ceil(Math.max(0, totalRows - capacity) / (capacity - overlap)) : 0;
+
+  function pause() {
+    clearInterval(timer);
+    timer = 0;
+    el("play").textContent = "Iniciar recorrido";
+  }
+
+  function displayPage() {
+    if (!entries.length || loading) return;
+    const pages = pageCount();
+    page = Math.max(0, Math.min(page, pages - 1));
+    const start = page * Math.max(0, capacity - overlap);
+    el("paper").style.transform = "translateY(-" + start * lineHeight + "px)";
+    el("clip").style.height = capacity * lineHeight + "px";
+    el("range").textContent = pages
+      ? "Pantalla " + (page + 1) + "/" + pages + " · Filas " + (start + 1) + "–" + Math.min(totalRows, start + capacity)
+      : "Amplía la ventana o cierra las exclusiones para ver seis filas.";
+    // The pinned path identifies the file at the top even on a continuation.
+    const sections = el("paper").children;
+    let low = 0, high = sections.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (sections[mid].offsetTop <= start * lineHeight) low = mid;
+      else high = mid;
+    }
+    el("route").title = el("route").textContent = entries[low].path;
+    el("prev").disabled = page === 0;
+    el("next").disabled = page + 1 >= pages;
+    el("play").disabled = pages < 2;
+    if (pages < 2) pause();
+  }
+
+  function measure() {
+    if (!entries.length || loading) return;
+    const oldStart = page * Math.max(0, capacity - overlap);
+    capacity = Math.floor(el("viewport").clientHeight / lineHeight);
+    totalRows = Math.round(el("paper").offsetHeight / lineHeight);
+    page = Math.floor(oldStart / Math.max(1, capacity - overlap));
+    displayPage();
+  }
+  new ResizeObserver(measure).observe(el("viewport"));
+
+  el("prev").onclick = () => { pause(); page--; displayPage(); };
+  el("next").onclick = () => { pause(); page++; displayPage(); };
+  el("play").onclick = () => {
+    if (timer) { pause(); return; }
+    if (page + 1 >= pageCount()) page = 0;
+    displayPage();
+    el("play").textContent = "Pausar";
+    timer = setInterval(() => {
+      if (page + 1 >= pageCount()) { pause(); return; }
+      page++;
+      displayPage();
+      if (page + 1 >= pageCount()) pause();
+    }, delay);
+  };
+
+  async function* walk(folder, prefix, excluded) {
+    for await (const handle of folder.values()) {
+      if (excluded.has(handle.name)) continue;
+      const path = prefix + handle.name;
+      if (handle.kind === "directory") yield* walk(handle, path + "/", excluded);
+      else yield { path, getFile: () => handle.getFile() };
+    }
+  }
+
+  async function readText(file) {
+    const sample = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
+    let encoding = "utf-8";
+    if (sample[0] === 255 && sample[1] === 254) encoding = "utf-16le";
+    else if (sample[0] === 254 && sample[1] === 255) encoding = "utf-16be";
+    else if (sample.some(b => b < 9 || (b > 13 && b < 32))) return null;
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    const bytes = await file.arrayBuffer();
+    try { return decoder.decode(bytes); }
+    catch { return null; }
+  }
+
+  async function load() {
+    pause();
+    loading = true;
+    for (const id of ["prev", "next", "open", "apply", "rules", "play", "save"]) el(id).disabled = true;
+    const excluded = new Set(el("rules").value.split(/[,\n]/).map(s => s.trim()).filter(Boolean));
+    entries = [];
+    el("paper").replaceChildren();
+    el("intro").hidden = true;
+    el("route").hidden = el("viewport").hidden = true;
+    el("range").textContent = "";
+    page = 0;
+    el("repo").textContent = rootName;
+    el("omitted").textContent = "";
+    el("status").textContent = "Leyendo archivos…";
+    let skipped = 0, failed = 0;
+    try {
+      let candidates = [];
+      if (directory) {
+        for await (const item of walk(directory, "", excluded)) candidates.push(item);
+      } else {
+        for (const item of pickedFiles) {
+          if (!item.path.split("/").some(part => excluded.has(part))) candidates.push(item);
+        }
+      }
+      candidates.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+      for (const item of candidates) {
+        let content;
+        try { content = await readText(await item.getFile()); }
+        catch { failed++; continue; }
+        if (content === null) { skipped++; continue; }
+        entries.push({path: item.path, content});
+        const section = document.createElement("article");
+        const title = document.createElement("h2");
+        const body = document.createElement("pre");
+        title.textContent = item.path;
+        title.dir = "auto";
+        body.textContent = content + "\u200b";
+        section.append(title, body);
+        el("paper").append(section);
+      }
+      el("status").textContent = entries.length + " archivos de texto";
+      el("route").hidden = el("viewport").hidden = !entries.length;
+      el("route").textContent = entries[0]?.path || "";
+      el("omitted").textContent = skipped + " binarios o de codificación no admitida · " + failed + " errores de lectura";
+      if (failed || skipped) el("status").textContent += " · Omitidos: " + (failed + skipped);
+      el("play").disabled = el("save").disabled = !entries.length;
+    } catch (error) {
+      entries = [];
+      el("paper").replaceChildren();
+      el("status").textContent = "No se pudo leer la carpeta. " + error.message;
+    } finally {
+      loading = false;
+      measure();
+      el("open").disabled = el("apply").disabled = el("rules").disabled = false;
+    }
+  }
+
+  el("open").onclick = async () => {
+    if (window.showDirectoryPicker) {
+      try {
+        directory = await window.showDirectoryPicker();
+        pickedFiles = null;
+        rootName = directory.name;
+        await load();
+        return;
+      } catch (error) {
+        if (error.name === "AbortError") return;
+      }
+    }
+    el("picker").click();
+  };
+  el("picker").onchange = async event => {
+    const files = Array.from(event.target.files);
+    if (!files.length) return;
+    directory = null;
+    pickedFiles = files.map(file => ({
+      path: file.webkitRelativePath.split("/").slice(1).join("/"),
+      getFile: () => file
+    }));
+    rootName = files[0].webkitRelativePath.split("/")[0];
+    event.target.value = "";
+    await load();
+  };
+  el("apply").onclick = load;
+  el("save").onclick = () => {
+    const parts = entries.flatMap(({path, content}) => [path, "\n", content, "\n\n"]);
+    const url = URL.createObjectURL(new Blob(parts, {type: "text/plain;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = rootName + "-hoard.txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+
+  const demo = el("demo-files").textContent;
+  if (demo) {
+    rootName = "Demo · Gargantua’s Hoard";
+    pickedFiles = JSON.parse(demo).map(({path, content}) => ({
+      path, getFile: () => new Blob([content])
+    }));
+    load().then(() => el("play").click());
+  }
+</script>
+</html>

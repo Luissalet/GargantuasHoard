@@ -62,6 +62,7 @@
   <span id="range"></span>
   <span id="status" role="status">Sin carpeta seleccionada</span>
 </footer>
+<script id="demo-files" type="application/json"></script>
 <script>
   "use strict";
   const el = id => document.getElementById(id);
@@ -169,9 +170,8 @@
       if (directory) {
         for await (const item of walk(directory, "", excluded)) candidates.push(item);
       } else {
-        for (const file of pickedFiles) {
-          const parts = file.webkitRelativePath.split("/").slice(1);
-          if (!parts.some(part => excluded.has(part))) candidates.push({ path: parts.join("/"), getFile: () => file });
+        for (const item of pickedFiles) {
+          if (!item.path.split("/").some(part => excluded.has(part))) candidates.push(item);
         }
       }
       candidates.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
@@ -225,7 +225,10 @@
     const files = Array.from(event.target.files);
     if (!files.length) return;
     directory = null;
-    pickedFiles = files;
+    pickedFiles = files.map(file => ({
+      path: file.webkitRelativePath.split("/").slice(1).join("/"),
+      getFile: () => file
+    }));
     rootName = files[0].webkitRelativePath.split("/")[0];
     event.target.value = "";
     await load();
@@ -240,5 +243,14 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
+
+  const demo = el("demo-files").textContent;
+  if (demo) {
+    rootName = "Demo · Gargantua’s Hoard";
+    pickedFiles = JSON.parse(demo).map(({path, content}) => ({
+      path, getFile: () => new Blob([content])
+    }));
+    load().then(() => el("play").click());
+  }
 </script>
 </html>

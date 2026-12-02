@@ -60,3 +60,35 @@ def test_capture_sequence(tmp_path):
         page.wait_for_selector("#apply:enabled")
         assert "first.txt" not in page.locator("article h2").all_text_contents()
         browser.close()
+
+
+def test_portable_demo_plays_its_own_sources():
+    root = Path(__file__).resolve().parents[1]
+    with sync_playwright() as pw:
+        edge = Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
+        browser = pw.chromium.launch(executable_path=str(edge) if edge.exists() else None)
+        page = browser.new_page(viewport={"width": 900, "height": 640}, offline=True)
+        page.clock.install(time="2026-01-01T10:00:00Z")
+        page.clock.pause_at("2026-01-01T10:01:00Z")
+        page.goto((root / "demo" / "Gargantua.html").as_uri())
+        page.wait_for_function("document.querySelector('#play').textContent === 'Pausar'")
+        paths = page.locator("article h2").all_text_contents()
+        assert {"Gargantua.cmd", "index.html", "server.py", "tests/test_reader.py"} <= set(paths)
+        assert "demo/Gargantua.html" not in paths
+        for item, content in zip(paths, page.locator("article pre").all_text_contents(), strict=True):
+            assert content == (root / item).read_text(encoding="utf-8-sig") + "\u200b"
+
+        def page_range():
+            return list(map(int, re.findall(r"\d+", page.locator("#range").inner_text())))
+
+        first = page_range()
+        assert first[0] == 1
+        page.clock.run_for(1999)
+        assert page_range() == first
+        page.clock.run_for(1)
+        second = page_range()
+        assert second[0] == 2 and second[2] == first[3] - 4
+        page.clock.run_for(2000 * (second[1] - 2))
+        assert page.locator("#next").is_disabled()
+        assert page.locator("#play").inner_text() == "Iniciar recorrido"
+        browser.close()
