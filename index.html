@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gargantua’s Hoard · Lector de repositorios</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 "Segoe UI", sans-serif; background: #171a18; color: #efefe7 }
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
+  header, footer, details { padding: .8rem clamp(1rem, 3vw, 3rem); background: #212521 }
+  header, footer, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem }
+  header { border-bottom: 1px solid #444a42 }
+  h1 { font: 600 1.65rem Georgia, serif; margin: 0 }
+  #repo { color: #bac2b6; flex: 1; overflow-wrap: anywhere }
+  button, textarea { font: inherit; color: inherit; background: #2e342e; border: 1px solid #61685d; border-radius: 5px }
+  button { cursor: pointer; padding: .35rem .85rem }
+  button:disabled { opacity: .48; cursor: default }
+  .primary { color: #1c2317; background: #c7de97; border-color: #c7de97; font-weight: 600 }
+  :focus-visible { outline: 2px solid #deefa8; outline-offset: 3px }
+  details { border-bottom: 1px solid #444a42; max-height: 36vh; overflow: auto }
+  summary { cursor: pointer; width: fit-content }
+  textarea { display: block; width: min(100%, 56rem); margin: .4rem 0; padding: .45rem .7rem; resize: vertical }
+  label, #status, #omitted { color: #c6cdc2; font-size: .9rem }
+  main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable }
+  #intro { max-width: 39rem; margin: clamp(2rem, 12vh, 8rem) auto; padding: 1rem 2rem }
+  #intro h2 { font: normal clamp(2rem, 5vw, 3.75rem)/1.08 Georgia, serif; margin: 0 0 .7rem }
+  #intro p { color: #c4cabe }
+  main { display: flex; flex-direction: column; padding: 0 clamp(1rem, 3vw, 3rem); overflow: hidden }
+  #route { font: 600 1rem/1.35 Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: .55rem 0; color: #d7e9bc }
+  #viewport { flex: 1; min-height: 0; overflow: clip }
+  #clip { overflow: clip }
+  #paper { position: relative; font: 16px/24px Consolas, monospace; tab-size: 4 }
+  article h2, pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
+  article h2 { color: #d7e9bc; background: #30392b; font-weight: bold }
+  #range { font-variant-numeric: tabular-nums }
+  [hidden] { display: none !important }
+  footer { border-top: 1px solid #444a42 }
+  footer label { display: flex; align-items: center; gap: .5rem }
+  input { accent-color: #c7de97 }
+  output { min-width: 5rem }
+</style>
+<header>
+  <h1>Gargantua’s Hoard</h1><span id="repo">Lector de repositorios</span>
+  <button id="open" class="primary">Abrir carpeta</button>
+  <button id="save" disabled>Exportar .txt</button>
+  <input type="file" id="picker" webkitdirectory multiple hidden>
+</header>
+<details>
+  <summary>Exclusiones</summary>
+  <label for="rules">Nombres de carpetas o archivos, separados por comas. Se aplican a cualquier profundidad.</label>
+  <textarea id="rules" rows="2" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
+  <div class="row"><button id="apply" disabled>Aplicar filtros</button><span id="omitted"></span></div>
+</details>
+<main id="reader" tabindex="0" aria-label="Contenido del repositorio">
+  <div id="intro"><h2>Leer un repositorio</h2><p>Abre su carpeta para recorrer los archivos de texto en orden de ruta.</p></div>
+  <div id="route" hidden></div>
+  <div id="viewport" hidden><div id="clip"><div id="paper"></div></div></div>
+</main>
+<footer>
+  <button id="play" disabled>Iniciar recorrido</button>
+  <button id="prev" disabled>Anterior</button><button id="next" disabled>Siguiente</button>
+  <span id="range"></span>
+  <span id="status" role="status">Sin carpeta seleccionada</span>
+</footer>
+<script>
+  "use strict";
+  const el = id => document.getElementById(id);
+  const initialRules = new URLSearchParams(location.hash.slice(1)).get("exclude");
+  if (initialRules !== null) el("rules").value = initialRules;
+  let directory, pickedFiles, rootName, timer = 0, entries = [];
+  let page = 0, capacity = 0, totalRows = 0, loading = false;
+  const lineHeight = 24, overlap = 5, delay = 2000;
+  const pageCount = () => capacity > overlap ? 1 + Math.ceil(Math.max(0, totalRows - capacity) / (capacity - overlap)) : 0;
+
+  function pause() {
+    clearInterval(timer);
+    timer = 0;
+    el("play").textContent = "Iniciar recorrido";
+  }
+
+  function displayPage() {
+    if (!entries.length || loading) return;
+    const pages = pageCount();
+    page = Math.max(0, Math.min(page, pages - 1));
+    const start = page * Math.max(0, capacity - overlap);
+    el("paper").style.transform = "translateY(-" + start * lineHeight + "px)";
+    el("clip").style.height = capacity * lineHeight + "px";
+    el("range").textContent = pages
+      ? "Pantalla " + (page + 1) + "/" + pages + " · Filas " + (start + 1) + "–" + Math.min(totalRows, start + capacity)
+      : "Amplía la ventana o cierra las exclusiones para ver seis filas.";
+    // The pinned path identifies the file at the top even on a continuation.
+    const sections = el("paper").children;
+    let low = 0, high = sections.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (sections[mid].offsetTop <= start * lineHeight) low = mid;
+      else high = mid;
+    }
+    el("route").title = el("route").textContent = entries[low].path;
+    el("prev").disabled = page === 0;
+    el("next").disabled = page + 1 >= pages;
+    el("play").disabled = pages < 2;
+    if (pages < 2) pause();
+  }
+
+  function measure() {
+    if (!entries.length || loading) return;
+    const oldStart = page * Math.max(0, capacity - overlap);
+    capacity = Math.floor(el("viewport").clientHeight / lineHeight);
+    totalRows = Math.round(el("paper").offsetHeight / lineHeight);
+    page = Math.floor(oldStart / Math.max(1, capacity - overlap));
+    displayPage();
+  }
+  new ResizeObserver(measure).observe(el("viewport"));
+
+  el("prev").onclick = () => { pause(); page--; displayPage(); };
+  el("next").onclick = () => { pause(); page++; displayPage(); };
+  el("play").onclick = () => {
+    if (timer) { pause(); return; }
+    if (page + 1 >= pageCount()) page = 0;
+    displayPage();
+    el("play").textContent = "Pausar";
+    timer = setInterval(() => {
+      if (page + 1 >= pageCount()) { pause(); return; }
+      page++;
+      displayPage();
+      if (page + 1 >= pageCount()) pause();
+    }, delay);
+  };
+
+  async function* walk(folder, prefix, excluded) {
+    for await (const handle of folder.values()) {
+      if (excluded.has(handle.name)) continue;
+      const path = prefix + handle.name;
+      if (handle.kind === "directory") yield* walk(handle, path + "/", excluded);
+      else yield { path, getFile: () => handle.getFile() };
+    }
+  }
+
+  async function readText(file) {
+    const sample = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
+    let encoding = "utf-8";
+    if (sample[0] === 255 && sample[1] === 254) encoding = "utf-16le";
+    else if (sample[0] === 254 && sample[1] === 255) encoding = "utf-16be";
+    else if (sample.some(b => b < 9 || (b > 13 && b < 32))) return null;
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    const bytes = await file.arrayBuffer();
+    try { return decoder.decode(bytes); }
+    catch { return null; }
+  }
+
+  async function load() {
+    pause();
+    loading = true;
+    for (const id of ["prev", "next", "open", "apply", "rules", "play", "save"]) el(id).disabled = true;
+    const excluded = new Set(el("rules").value.split(/[,\n]/).map(s => s.trim()).filter(Boolean));
+    entries = [];
+    el("paper").replaceChildren();
+    el("intro").hidden = true;
+    el("route").hidden = el("viewport").hidden = true;
+    el("range").textContent = "";
+    page = 0;
+    el("repo").textContent = rootName;
+    el("omitted").textContent = "";
+    el("status").textContent = "Leyendo archivos…";
+    let skipped = 0, failed = 0;
+    try {
+      let candidates = [];
+      if (directory) {
+        for await (const item of walk(directory, "", excluded)) candidates.push(item);
+      } else {
+        for (const file of pickedFiles) {
+          const parts = file.webkitRelativePath.split("/").slice(1);
+          if (!parts.some(part => excluded.has(part))) candidates.push({ path: parts.join("/"), getFile: () => file });
+        }
+      }
+      candidates.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
+      for (const item of candidates) {
+        let content;
+        try { content = await readText(await item.getFile()); }
+        catch { failed++; continue; }
+        if (content === null) { skipped++; continue; }
+        entries.push({path: item.path, content});
+        const section = document.createElement("article");
+        const title = document.createElement("h2");
+        const body = document.createElement("pre");
+        title.textContent = item.path;
+        title.dir = "auto";
+        body.textContent = content + "\u200b";
+        section.append(title, body);
+        el("paper").append(section);
+      }
+      el("status").textContent = entries.length + " archivos de texto";
+      el("route").hidden = el("viewport").hidden = !entries.length;
+      el("route").textContent = entries[0]?.path || "";
+      el("omitted").textContent = skipped + " binarios o de codificación no admitida · " + failed + " errores de lectura";
+      if (failed || skipped) el("status").textContent += " · Omitidos: " + (failed + skipped);
+      el("play").disabled = el("save").disabled = !entries.length;
+    } catch (error) {
+      entries = [];
+      el("paper").replaceChildren();
+      el("status").textContent = "No se pudo leer la carpeta. " + error.message;
+    } finally {
+      loading = false;
+      measure();
+      el("open").disabled = el("apply").disabled = el("rules").disabled = false;
+    }
+  }
+
+  el("open").onclick = async () => {
+    if (window.showDirectoryPicker) {
+      try {
+        directory = await window.showDirectoryPicker();
+        pickedFiles = null;
+        rootName = directory.name;
+        await load();
+        return;
+      } catch (error) {
+        if (error.name === "AbortError") return;
+      }
+    }
+    el("picker").click();
+  };
+  el("picker").onchange = async event => {
+    const files = Array.from(event.target.files);
+    if (!files.length) return;
+    directory = null;
+    pickedFiles = files;
+    rootName = files[0].webkitRelativePath.split("/")[0];
+    event.target.value = "";
+    await load();
+  };
+  el("apply").onclick = load;
+  el("save").onclick = () => {
+    const parts = entries.flatMap(({path, content}) => [path, "\n", content, "\n\n"]);
+    const url = URL.createObjectURL(new Blob(parts, {type: "text/plain;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = rootName + "-hoard.txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+</script>
+</html>
