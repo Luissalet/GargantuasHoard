@@ -20,6 +20,10 @@
   .filters { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 3fr) minmax(16rem, 1fr) }
   .rules-panel { padding: 1rem; border-left: 1px solid #444a42; overflow: auto }
   .rules-panel h3 { margin-top: 0 }
+  .rule-examples { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem }
+  .rule-examples button { font: .85rem/1.5 Consolas, monospace; padding: .2rem .5rem }
+  .rule-examples button[aria-expanded="true"] { border-color: #c7de97; color: #deedc5 }
+  #rule-tip { flex-basis: 100%; font-size: .9rem; margin: .2rem 0 0; color: #deedc5 }
   .dialog-actions { padding: .7rem 1.2rem; border-top: 1px solid #444a42 }
   #tree-dialog { width: min(94vw, 88rem); max-width: 100vw; height: 90dvh; max-height: 96dvh; padding: 0;
     background: #212521; color: inherit; border: 1px solid #61685d; border-radius: 8px }
@@ -39,7 +43,9 @@
   .node small { color: #b7c8a9; white-space: nowrap }
   @media (max-width: 650px) {
     .filters { grid-template-columns: 1fr; grid-template-rows: minmax(0,1fr) minmax(0,auto) }
-    .rules-panel { max-height: 25dvh; padding: .5rem 1rem }
+    .rules-panel { max-height: 34dvh; padding: .5rem 1rem }
+    .rules-panel h3 { margin-bottom: .25rem }
+    #rules { height: 4.5rem }
   }
   textarea { display: block; width: min(100%, 56rem); margin: .4rem 0; padding: .45rem .7rem; resize: vertical }
   label, #status, #omitted { color: #c6cdc2; font-size: .9rem }
@@ -90,8 +96,18 @@
   <div class="filters">
   <div id="tree" role="group" aria-label="Marca las rutas que quieres excluir">Elige una carpeta base para ver sus archivos.</div>
   <section class="rules-panel"><h3>Nombres y patrones</h3>
-  <label for="rules">Separa las reglas con comas o saltos de línea. <code>run_df1*</code> excluye los nombres que empiezan así. <code>logs/**/*.txt</code> busca dentro de una ruta. Para un nombre literal con coma, usa comillas dobles en una línea aparte.</label>
+  <label for="rules">Separa las reglas con comas o saltos de línea.</label>
   <textarea id="rules" rows="4" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
+  <div class="rule-examples" id="rule-examples" role="group" aria-label="Ejemplos de patrones">
+    <button type="button" data-hint="El asterisco representa cero o más caracteres. run_df1* excluye todos los nombres que empiezan por run_df1 en cualquier carpeta.">run_df1*</button>
+    <button type="button" data-hint="Excluye todos los nombres que terminan en .log, por ejemplo salida.log.">*.log</button>
+    <button type="button" data-hint="El signo de interrogación representa un solo carácter. run_?.txt coincide con run_1.txt y run_A.txt.">run_?.txt</button>
+    <button type="button" data-hint="El doble asterisco recorre subcarpetas. Excluye los .txt de logs y los de cualquier carpeta dentro de logs.">logs/**/*.txt</button>
+    <button type="button" data-hint="La barra final selecciona carpetas. build/ excluye cada carpeta llamada build con todo su contenido.">build/</button>
+    <button type="button" data-hint="Pon esta regla después de *.log para conservar los archivos llamados debug.log en carpetas incluidas.">!debug.log</button>
+    <button type="button" data-hint="Para un nombre literal con comas o comodines, escríbelo entre comillas dobles en una línea aparte.">"a,b.txt"</button>
+  <p id="rule-tip" role="tooltip" hidden></p>
+  </div>
   </section></div>
   <div class="row dialog-actions"><button id="apply" class="primary" disabled>Aplicar filtros</button><span id="omitted"></span></div>
 </dialog>
@@ -371,34 +387,34 @@
     for (const path of excludedPaths) {
       for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) partial.add(path.slice(0, i));
     }
-    if (onlyExcluded) {
-      for (const [parent, children] of branches) {
-        if (!parent || partial.has(parent)) continue;
-        for (const [name, folder] of children) {
-          if (isExcluded(parent + "/" + name, name, names, folder)) {
-            partial.add(parent);
-            for (let i = parent.indexOf("/"); i >= 0; i = parent.indexOf("/", i+1)) partial.add(parent.slice(0,i));
-            break;
-          }
+    // A folded folder also reflects matches in its known descendants.
+    for (const [parent, children] of branches) {
+      if (!parent || partial.has(parent)) continue;
+      for (const [name, folder] of children) {
+        if (isExcluded(parent + "/" + name, name, names, folder)) {
+          partial.add(parent);
+          for (let i = parent.indexOf("/"); i >= 0; i = parent.indexOf("/", i+1)) partial.add(parent.slice(0,i));
+          break;
         }
       }
     }
     const active = document.activeElement;
     function list(parent, inherited = false) {
       const ul = document.createElement("ul");
-      const children = [...(branches.get(parent) || [])].filter(([name,folder]) => {
-        if (!onlyExcluded || inherited) return true;
+      const children = [];
+      for (const [name, folder] of branches.get(parent) || []) {
         const path = parent ? parent + "/" + name : name;
-        return partial.has(path) || isExcluded(path,name,names,folder);
-      }).sort(([a, ad], [b, bd]) =>
-        Number(bd) - Number(ad) || a.localeCompare(b, "es", {numeric: true}));
+        const marked = inherited || isExcluded(path,name,names,folder);
+        const relevant = marked || partial.has(path);
+        if (!onlyExcluded || relevant) children.push({name, folder, path, marked, relevant});
+      }
+      children.sort((a,b) => Number(b.relevant) - Number(a.relevant) ||
+        Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name, "es", {numeric: true}));
       const limit = treeLimits.get(parent) || 100;
-      const visible = children.filter(([name],index) => {
-        const path = parent ? parent + "/" + name : name;
+      const visible = children.filter(({path},index) => {
         return index < limit || excludedPaths.has(path) || recommendedPath.startsWith(path + "/");
       });
-      for (const [name, folder] of visible) {
-        const path = parent ? parent + "/" + name : name;
+      for (const {name, folder, path, marked} of visible) {
         const li = document.createElement("li");
         const row = document.createElement("div");
         row.className = folder ? "node" : "node file";
@@ -407,7 +423,7 @@
         box.type = "checkbox";
         box.dataset.path = path;
         box.setAttribute("aria-label", "Excluir " + path);
-        box.checked = inherited || isExcluded(path, name, names, folder);
+        box.checked = marked;
         box.disabled = inherited;
         box.indeterminate = folder && !box.checked && partial.has(path);
         label.append(box, document.createTextNode(name));
@@ -507,7 +523,47 @@
     filtersChanged();
     renderTree();
   };
-  el("rules").oninput = () => { filtersChanged(); renderTree(); };
+  el("rules").oninput = () => {
+    filtersChanged();
+    renderTree();
+    el("tree").scrollTop = 0;
+  };
+  const examples = el("rule-examples"), tip = el("rule-tip");
+  let tipTrigger = null;
+  function showTip(button) {
+    if (tipTrigger) {
+      tipTrigger.removeAttribute("aria-describedby");
+      tipTrigger.removeAttribute("aria-expanded");
+    }
+    tipTrigger = button;
+    tip.hidden = !button;
+    if (!button) return;
+    tip.textContent = button.dataset.hint;
+    button.setAttribute("aria-describedby", tip.id);
+    button.setAttribute("aria-expanded", "true");
+  }
+  function displayExample(event) {
+    const button = event.target.closest("button");
+    if (button) {
+      showTip(button);
+      if (event.type !== "pointerover") tip.scrollIntoView({block:"nearest"});
+    }
+  }
+  examples.addEventListener("pointerover", displayExample);
+  examples.addEventListener("focusin", displayExample);
+  examples.addEventListener("click", displayExample);
+  examples.onpointerleave = () => {
+    if (!examples.contains(document.activeElement)) showTip(null);
+  };
+  examples.addEventListener("focusout", event => {
+    if (!examples.contains(event.relatedTarget)) showTip(null);
+  });
+  el("tree-dialog").addEventListener("keydown", event => {
+    if (event.key === "Escape" && tipTrigger) {
+      event.preventDefault();
+      showTip(null);
+    }
+  });
   el("open-tree").onclick = () => {
     pause();
     el("tree-dialog").showModal();
@@ -517,7 +573,7 @@
   };
   el("close-tree").onclick = () => el("tree-dialog").close();
   el("only-excluded").onchange = renderTree;
-  el("tree-dialog").onclose = () => { if (dirty && !loading) load(); };
+  el("tree-dialog").onclose = () => { showTip(null); if (dirty && !loading) load(); };
 
   async function* walk(folder, parent, excluded, onDirectoryError) {
     branches.set(parent, new Map());

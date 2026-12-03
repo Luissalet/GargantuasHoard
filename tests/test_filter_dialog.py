@@ -9,6 +9,56 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_pattern_help_and_live_tree(tmp_path):
+    files = ["src/logs/z-run.csv", "src/logs/z-keep.csv", "src/logs/keep.txt", "manual.txt"]
+    files.extend(f"src/logs/a{i}.txt" for i in range(110))
+    for path in files:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(path)
+    with sync_playwright() as pw:
+        edge = Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
+        browser = pw.chromium.launch(executable_path=str(edge) if edge.exists() else None)
+        p = browser.new_page(viewport={"width":1200, "height":800}, has_touch=True)
+        p.goto((ROOT / "index.html").as_uri())
+        p.locator("#picker").set_input_files(tmp_path)
+        p.locator("#generate:enabled").wait_for()
+        p.locator("#open-tree").click()
+        rules = p.locator("#rules")
+        examples = p.locator("#rule-examples")
+        tip = p.get_by_role("tooltip")
+        initial = rules.input_value()
+        assert examples.bounding_box()["y"] >= rules.bounding_box()["y"] + rules.bounding_box()["height"]
+        examples.get_by_text("run_df1*", exact=True).hover()
+        assert "asterisco" in tip.inner_text()
+        examples.get_by_text("run_?.txt", exact=True).focus()
+        assert "un solo carácter" in tip.inner_text()
+        p.keyboard.press("Escape")
+        assert tip.count() == 0 and p.get_by_role("dialog").is_visible()
+        examples.get_by_text("*.log", exact=True).tap()
+        assert "salida.log" in tip.inner_text() and rules.input_value() == initial
+
+        def box(path):
+            return p.get_by_role("checkbox", name="Excluir " + path, exact=True)
+
+        box("manual.txt").check()
+        rules.fill("*.csv\n!z-keep.csv")
+        assert box("src").evaluate("box=>box.indeterminate")
+        p.get_by_role("button", name="Expandir src", exact=True).click()
+        assert box("src/logs").evaluate("box=>box.indeterminate")
+        p.get_by_role("button", name="Expandir src/logs", exact=True).click()
+        assert box("src/logs/z-run.csv").is_checked()
+        p.get_by_label("Solo excluidos").check()
+        assert box("src/logs/z-run.csv").is_checked() and box("src/logs/z-keep.csv").count() == 0
+        rules.fill("z-keep*")
+        assert box("src/logs/z-run.csv").count() == 0 and box("src/logs/z-keep.csv").is_checked()
+        rules.fill("")
+        assert box("src").count() == 0 and box("manual.txt").is_checked()
+        p.get_by_label("Solo excluidos").uncheck()
+        assert not box("src").evaluate("box=>box.indeterminate")
+        browser.close()
+
+
 def test_ranked_exclusions_are_visible_and_reversible(tmp_path):
     repo = tmp_path / "example"
     logs = repo / "logs"
