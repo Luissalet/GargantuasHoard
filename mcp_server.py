@@ -17,21 +17,23 @@ def _sample_file(path: Path, columns: int):
     chunk = 4096
     with path.open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
-        head = stream.read(chunk)
+        sampled = size > 3 * chunk
+        head = stream.read(chunk if sampled else 3 * chunk)
         if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
             encoding = "utf-16-le" if head.startswith(codecs.BOM_UTF16_LE) else "utf-16-be"
         elif any(b < 9 or 13 < b < 32 for b in head):
             return None
         else:
             encoding = "utf-8"
-        sampled = size > 3 * chunk
         starts = (0, (size // 4) * 2, size - chunk) if sampled else (0,)
         breaks = wraps = byte_count = 0
         for start in starts:
             if encoding != "utf-8":
                 start -= start % 2
-            stream.seek(start)
-            raw = stream.read(chunk if sampled else 3 * chunk)
+            raw = head
+            if start:
+                stream.seek(start)
+                raw = stream.read(chunk)
             decoder = codecs.getincrementaldecoder(encoding)(errors="replace" if start else "strict")
             text = decoder.decode(raw, final=start + len(raw) >= size)
             lines = re.split(r"\r\n|\r|\n", text.removeprefix("\ufeff") if not start else text)

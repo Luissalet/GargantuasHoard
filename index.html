@@ -189,15 +189,15 @@
         return;
       }
     } else {
-    el("paper").style.transform = "translateY(-" + start * lineHeight + "px)";
-    const sections = el("paper").children;
-    let low = 0, high = sections.length;
-    while (low + 1 < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (sections[mid].offsetTop <= start * lineHeight) low = mid;
-      else high = mid;
-    }
-    el("route").title = el("route").textContent = entries[low].path;
+      el("paper").style.transform = "translateY(-" + start * lineHeight + "px)";
+      const sections = el("paper").children;
+      let low = 0, high = sections.length;
+      while (low + 1 < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (sections[mid].offsetTop <= start * lineHeight) low = mid;
+        else high = mid;
+      }
+      el("route").title = el("route").textContent = entries[low].path;
     }
     el("prev").disabled = page === 0;
     el("next").disabled = page + 1 >= pages;
@@ -403,19 +403,19 @@
 
   async function estimate(item, columns) {
     const file = await item.getFile();
-    const probe = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
+    const sampled = file.size > 3 * sampleSize;
+    const probe = new Uint8Array(await file.slice(0, sampled ? sampleSize : file.size).arrayBuffer());
     let encoding = "utf-8", bom = 0;
     if (probe[0] === 255 && probe[1] === 254) { encoding = "utf-16le"; bom = 2; }
     else if (probe[0] === 254 && probe[1] === 255) { encoding = "utf-16be"; bom = 2; }
     else if (probe.some(b => b < 9 || (b > 13 && b < 32))) return null;
     else if (probe[0] === 239 && probe[1] === 187 && probe[2] === 191) bom = 3;
-    const sampled = file.size > 3 * sampleSize;
     const samples = [];
     let bytes = 0;
     for (const start of sampled ? [0, Math.floor(file.size / 4) * 2, file.size - sampleSize] : [0]) {
       const offset = encoding === "utf-8" ? start : start - start % 2;
       const end = sampled ? Math.min(file.size, offset + sampleSize) : file.size;
-      const buffer = start === 0 && end <= probe.length ? probe : await file.slice(offset,end).arrayBuffer();
+      const buffer = start === 0 ? probe : await file.slice(offset,end).arrayBuffer();
       // Interior samples can start part-way through a UTF-8 character.
       try {
         samples.push(new TextDecoder(encoding, {fatal: start === 0}).decode(buffer, {stream:end < file.size}));
