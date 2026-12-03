@@ -29,7 +29,7 @@ def test_pattern_help_and_live_tree(tmp_path):
         tip = p.get_by_role("tooltip")
         initial = rules.input_value()
         assert examples.bounding_box()["y"] >= rules.bounding_box()["y"] + rules.bounding_box()["height"]
-        examples.get_by_text("run_df1*", exact=True).hover()
+        examples.get_by_text("informe*", exact=True).hover()
         assert "asterisco" in tip.inner_text()
         examples.get_by_text("run_?.txt", exact=True).focus()
         assert "un solo carácter" in tip.inner_text()
@@ -105,14 +105,14 @@ def test_patterns_match_in_mcp_browser_and_export(tmp_path):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    paths = ["run_df1_a.log", "out/run_df1_b.csv", "run_df1/child.md", "out/keep.log",
+    paths = ["informe_a.log", "out/informe_b.csv", "informe/child.md", "out/keep.log",
              "logs/x.txt", "logs/sub/y.txt", "logs/keep.txt", "logs/sub/b.png", "leaf/a1.md",
              "leaf/a12.md", "#literal.txt", "anchored", "leaf/anchored"]
     for path in paths:
         file = tmp_path / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("test " + path)
-    rules = [r"run_df1\*", r"logs\**\*.txt", "!logs/keep.txt", "a?.md", "/anchored"]
+    rules = [r"informe\*", r"logs\**\*.txt", "!logs/keep.txt", "a?.md", "/anchored"]
     expected = {"out/keep.log", "logs/keep.txt", "logs/sub/b.png", "leaf/a12.md", "leaf/anchored"}
 
     async def tools():
@@ -138,14 +138,14 @@ def test_patterns_match_in_mcp_browser_and_export(tmp_path):
         p.locator("#generate:enabled").wait_for()
         assert set(p.locator("#topFiles strong").all_text_contents()) == expected
         p.locator("#open-tree").click()
-        assert p.get_by_role("checkbox",name="Excluir run_df1_a.log", exact=True).is_checked()
+        assert p.get_by_role("checkbox",name="Excluir informe_a.log", exact=True).is_checked()
         assert p.get_by_role("dialog").evaluate("d => d.scrollWidth <= d.clientWidth + 1")
-        p.locator("#rules").fill("run_df1*")
+        p.locator("#rules").fill("informe*")
         p.locator("#apply").click()
         p.locator("#generate").click()
         p.locator("#save:enabled").wait_for()
-        assert set(p.locator("article h2").all_text_contents()) == {s for s in paths if "run_df1" not in s}
+        assert set(p.locator("article h2").all_text_contents()) == {s for s in paths if "informe" not in s}
         with p.expect_download() as downloaded:
             p.locator("#save").click()
-        assert "run_df1" not in Path(downloaded.value.path()).read_text(encoding="utf-8")
+        assert "informe" not in Path(downloaded.value.path()).read_text(encoding="utf-8")
         browser.close()
