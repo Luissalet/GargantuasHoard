@@ -46,8 +46,23 @@
   article h2, pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
   article h2 { color: #d7e9bc; background: #30392b; font-weight: bold }
   #range { font-variant-numeric: tabular-nums }
+  #preview { overflow: auto; padding: 1rem 0 }
+  #preview h2 { font: 1.65rem Georgia, serif; margin: 0 }
+  #preview p { margin: .4rem 0 1rem }
+  .rankings { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 22rem),1fr)); gap: 1rem }
+  .rankings h3 { font-size: 1rem }
+  .ranking { list-style: none; padding: 0 }
+  .ranking li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .1rem .5rem; border-top: 1px solid #444a42; padding: .4rem 0 }
+  .ranking strong { overflow-wrap: anywhere }
+  .ranking small { grid-column: 1; color: #c6cdc2 }
+  .ranking button { grid-column: 2; grid-row: 1 / span 2; align-self: center }
+  #sizer { position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none; font: 16px/24px Consolas, monospace; tab-size: 4 }
   [hidden] { display: none !important }
-  footer { border-top: 1px solid #444a42 }
+  footer { display: block; border-top: 1px solid #444a42 }
+  .reading-status { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: .6rem; margin-top: .35rem; font-variant-numeric: tabular-nums }
+  #play { min-width: 9rem }
+  body:has(#preview:not([hidden])) :is(#play,#prev,#next) { display:none }
+  @media(max-width: 650px) { .reading-status { grid-template-columns: 1fr; gap:0 } }
   footer label { display: flex; align-items: center; gap: .5rem }
   input { accent-color: #c7de97 }
   output { min-width: 5rem }
@@ -72,14 +87,29 @@
 </details>
 <main id="reader" tabindex="0" aria-label="Contenido del repositorio">
   <div id="intro"><h2>Leer un repositorio</h2><p>Elige su carpeta base en el explorador. Las rutas se mostrarán desde esa carpeta.</p></div>
+  <section id="preview" hidden>
+    <h2>Estimación del recorrido</h2>
+    <p id="totals" aria-live="polite"></p>
+    <label>Ordenar por <select id="sort"><option value="lines">Líneas de texto</option><option value="rows">Filas en pantalla</option></select></label>
+    <div class="rankings">
+      <section><h3>Archivos con más contenido</h3><ol class="ranking" id="topFiles"></ol></section>
+      <section><h3>Carpetas con más contenido</h3><ol class="ranking" id="topDirs"></ol></section>
+    </div>
+  </section>
   <div id="route" hidden></div>
   <div id="viewport" hidden><div id="clip"><div id="paper"></div></div></div>
 </main>
 <footer>
+  <div class="row">
+  <button id="generate" class="primary" hidden>Generar recorrido</button>
+  <button id="review" hidden>Revisar estimación</button>
+  <button id="cancel" hidden>Cancelar</button>
   <button id="play" disabled>Iniciar recorrido</button>
   <button id="prev" disabled>Anterior</button><button id="next" disabled>Siguiente</button>
+  </div><div class="reading-status">
   <span id="range"></span>
   <span id="status" role="status">Sin carpeta seleccionada</span>
+  </div>
 </footer>
 <script id="demo-files" type="application/json"></script>
 <script>
@@ -99,6 +129,13 @@
   const expanded = new Set();
   const branches = new Map();
   let scanVersion = 0;
+  let estimates = [], selection = [], blocks = null, indexedWidth = 0;
+  let cancelled = false, drawVersion = 0, playVersion = 0, omitted = 0;
+  const treeLimits = new Map();
+  const format = new Intl.NumberFormat("es-ES");
+  function checkCancelled() {
+    if (cancelled) throw new DOMException("Operación cancelada", "AbortError");
+  }
   function isExcluded(path, name, names) {
     return excludedPaths.has(path) || (names.has(name) && !includedPaths.has(path));
   }
@@ -123,22 +160,36 @@
   const pageCount = () => capacity > overlap ? 1 + Math.ceil(Math.max(0, totalRows - capacity) / (capacity - overlap)) : 0;
 
   function pause() {
+    playVersion++;
     clearInterval(timer);
     timer = 0;
     el("play").textContent = "Iniciar recorrido";
   }
 
-  function displayPage() {
+  async function displayPage() {
     if (!entries.length || loading) return;
     const pages = pageCount();
     page = Math.max(0, Math.min(page, pages - 1));
     const start = page * Math.max(0, capacity - overlap);
-    el("paper").style.transform = "translateY(-" + start * lineHeight + "px)";
     el("clip").style.height = capacity * lineHeight + "px";
     el("range").textContent = pages
       ? "Pantalla " + (page + 1) + "/" + pages + " · Filas " + (start + 1) + "–" + Math.min(totalRows, start + capacity)
       : "Amplía la ventana o cierra las exclusiones para ver seis filas.";
     // The pinned path identifies the file at the top even on a continuation.
+    if (blocks) {
+      const current = ++drawVersion;
+      try {
+        const view = await readWindow(start, start + capacity);
+        if (current !== drawVersion) return;
+        el("paper").replaceChildren(...view.nodes);
+        el("paper").style.transform = "translateY(-" + (start - view.start) * lineHeight + "px)";
+        el("route").title = el("route").textContent = view.path;
+      } catch (error) {
+        if (current === drawVersion) { showPreview(); el("status").textContent = "Error al leer la pantalla. " + error.message; }
+        return;
+      }
+    } else {
+    el("paper").style.transform = "translateY(-" + start * lineHeight + "px)";
     const sections = el("paper").children;
     let low = 0, high = sections.length;
     while (low + 1 < high) {
@@ -147,6 +198,7 @@
       else high = mid;
     }
     el("route").title = el("route").textContent = entries[low].path;
+    }
     el("prev").disabled = page === 0;
     el("next").disabled = page + 1 >= pages;
     el("play").disabled = pages < 2;
@@ -155,9 +207,14 @@
 
   function measure() {
     if (!entries.length || loading) return;
+    if (blocks && indexedWidth !== el("viewport").clientWidth) {
+      showPreview();
+      el("status").textContent = "Ha cambiado el ancho. Genera el recorrido para ajustar las filas.";
+      return;
+    }
     const oldStart = page * Math.max(0, capacity - overlap);
     capacity = Math.floor(el("viewport").clientHeight / lineHeight);
-    totalRows = Math.round(el("paper").offsetHeight / lineHeight);
+    if (!blocks) totalRows = Math.round(el("paper").offsetHeight / lineHeight);
     page = Math.floor(oldStart / Math.max(1, capacity - overlap));
     displayPage();
   }
@@ -170,12 +227,24 @@
     if (page + 1 >= pageCount()) page = 0;
     displayPage();
     el("play").textContent = "Pausar";
-    timer = setInterval(() => {
+    if (!blocks) {
+      timer = setInterval(() => {
+        page++;
+        displayPage();
+        if (page + 1 >= pageCount()) pause();
+      }, delay);
+      return;
+    }
+    const run = ++playVersion;
+    async function advance() {
       if (page + 1 >= pageCount()) { pause(); return; }
       page++;
-      displayPage();
+      await displayPage();
+      if (run !== playVersion) return;
       if (page + 1 >= pageCount()) pause();
-    }, delay);
+      else if (timer) timer = setTimeout(advance, delay);
+    }
+    timer = setTimeout(advance, delay);
   };
 
   function register(parent, name, folder) {
@@ -185,7 +254,7 @@
   }
 
   function renderTree() {
-    if (!rootName) return;
+    if (!rootName || !el("filters").open) return;
     const names = nameRules();
     const partial = new Set();
     for (const path of excludedPaths) {
@@ -196,7 +265,8 @@
       const ul = document.createElement("ul");
       const children = [...(branches.get(parent) || [])].sort(([a, ad], [b, bd]) =>
         Number(bd) - Number(ad) || a.localeCompare(b, "es", {numeric: true}));
-      for (const [name, folder] of children) {
+      const limit = treeLimits.get(parent) || 100;
+      for (const [name, folder] of children.slice(0, limit)) {
         const path = parent ? parent + "/" + name : name;
         const li = document.createElement("li");
         const row = document.createElement("div");
@@ -234,6 +304,12 @@
         li.prepend(row);
         ul.append(li);
       }
+      if (children.length > limit) {
+        const more = document.createElement("button");
+        more.dataset.more = parent;
+        more.textContent = "Mostrar más (" + (children.length - limit) + ")";
+        const li = document.createElement("li"); li.append(more); ul.append(li);
+      }
       return ul;
     }
     const tree = el("tree");
@@ -264,6 +340,12 @@
   el("tree").onclick = async event => {
     const button = event.target.closest("button");
     if (!button) return;
+    if (button.hasAttribute("data-more")) {
+      const parent = button.dataset.more;
+      treeLimits.set(parent, (treeLimits.get(parent) || 100) + 100);
+      renderTree();
+      return;
+    }
     const path = button.dataset.path;
     if (expanded.has(path)) expanded.delete(path);
     else expanded.add(path);
@@ -288,106 +370,327 @@
     if (box.checked && !byName) excludedPaths.add(path);
     if (!box.checked && byName) includedPaths.add(path);
     if (box.checked) expanded.delete(path);
+    filtersChanged();
     renderTree();
   };
-  el("rules").oninput = renderTree;
-  el("filters").ontoggle = () => { if (el("filters").open) pause(); };
+  el("rules").oninput = () => { filtersChanged(); renderTree(); };
+  el("filters").ontoggle = () => { if (el("filters").open) { pause(); renderTree(); } };
 
   async function* walk(folder, parent, excluded, onDirectoryError) {
     branches.set(parent, new Map());
     for await (const handle of folder.values()) {
+      checkCancelled();
       const path = register(parent, handle.name, handle.kind === "directory");
       if (isExcluded(path, handle.name, excluded)) continue;
       if (handle.kind === "directory") {
         try { yield* walk(handle, path, excluded, onDirectoryError); }
-        catch { onDirectoryError(); }
+        catch (error) { checkCancelled(); onDirectoryError(); }
       } else yield { path, getFile: () => handle.getFile() };
     }
   }
 
-  async function readText(file) {
-    const sample = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
-    let encoding = "utf-8";
-    if (sample[0] === 255 && sample[1] === 254) encoding = "utf-16le";
-    else if (sample[0] === 254 && sample[1] === 255) encoding = "utf-16be";
-    else if (sample.some(b => b < 9 || (b > 13 && b < 32))) return null;
-    const decoder = new TextDecoder(encoding, { fatal: true });
-    const bytes = await file.arrayBuffer();
-    try { return decoder.decode(bytes); }
-    catch { return null; }
+  const sampleSize = 4096, blockSize = 64 * 1024;
+  const canvas = document.createElement("canvas").getContext("2d");
+  canvas.font = "16px Consolas, monospace";
+  function previewGeometry() {
+    const reader = el("reader"), style = getComputedStyle(reader);
+    const width = reader.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return {
+      columns: Math.max(1, Math.floor(width / canvas.measureText("0").width)),
+      capacity: Math.floor((reader.clientHeight - 40) / lineHeight)
+    };
+  }
+
+  async function estimate(item, columns) {
+    const file = await item.getFile();
+    const probe = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
+    let encoding = "utf-8", bom = 0;
+    if (probe[0] === 255 && probe[1] === 254) { encoding = "utf-16le"; bom = 2; }
+    else if (probe[0] === 254 && probe[1] === 255) { encoding = "utf-16be"; bom = 2; }
+    else if (probe.some(b => b < 9 || (b > 13 && b < 32))) return null;
+    else if (probe[0] === 239 && probe[1] === 187 && probe[2] === 191) bom = 3;
+    const sampled = file.size > 3 * sampleSize;
+    const samples = [];
+    let bytes = 0;
+    for (const start of sampled ? [0, Math.floor(file.size / 4) * 2, file.size - sampleSize] : [0]) {
+      const offset = encoding === "utf-8" ? start : start - start % 2;
+      const end = sampled ? Math.min(file.size, offset + sampleSize) : file.size;
+      const buffer = start === 0 && end <= probe.length ? probe : await file.slice(offset,end).arrayBuffer();
+      // Interior samples can start part-way through a UTF-8 character.
+      try {
+        samples.push(new TextDecoder(encoding, {fatal: start === 0}).decode(buffer, {stream:end < file.size}));
+      } catch { return null; }
+      bytes += end - offset;
+    }
+    let breaks = 0, wraps = 0;
+    for (const text of samples) {
+      const lines = text.split(/\r\n|\r|\n/);
+      breaks += lines.length - 1;
+      for (const line of lines) wraps += Math.max(0, Math.ceil(line.replaceAll("\t", "    ").length / columns) - 1);
+    }
+    const scale = bytes ? file.size / bytes : 1;
+    const lines = 1 + Math.round(breaks * scale);
+    const rows = lines + Math.round(wraps * scale) + Math.max(1, Math.ceil(item.path.length / columns));
+    return {path:item.path, file, encoding, bom, lines, rows, sampled};
+  }
+
+  function showPreview() {
+    pause();
+    drawVersion++;
+    blocks = null;
+    entries = [];
+    page = 0;
+    el("paper").replaceChildren();
+    el("route").hidden = el("viewport").hidden = el("review").hidden = true;
+    el("preview").hidden = el("generate").hidden = false;
+    el("range").textContent = "";
+    for (const id of ["prev","next","play","save"]) el(id).disabled = true;
+    refreshPreview();
+  }
+
+  function filtersChanged() {
+    if (!rootName || loading) return;
+    dirty = true;
+    showPreview();
+    el("generate").disabled = true;
+    el("status").textContent = "Pulsa Aplicar filtros para actualizar la estimación.";
+  }
+
+  function refreshPreview() {
+    const folders = new Map(), names = nameRules();
+    let lines = 0, rows = 0;
+    selection = estimates.filter(item => {
+      let path = "";
+      return !item.path.split("/").some(name => {
+        path = path ? path + "/" + name : name;
+        return isExcluded(path,name,names);
+      });
+    });
+    for (const item of selection) {
+      lines += item.lines; rows += item.rows;
+      for (let i = item.path.indexOf("/"); i >= 0; i = item.path.indexOf("/",i+1)) {
+        const path = item.path.slice(0,i);
+        if (!folders.has(path)) folders.set(path,{path,lines:0,rows:0});
+        const folder = folders.get(path);
+        folder.lines += item.lines; folder.rows += item.rows;
+      }
+    }
+    const cap = previewGeometry().capacity;
+    const pages = rows && cap > overlap ? 1 + Math.ceil(Math.max(0,rows-cap)/(cap-overlap)) : 0;
+    el("totals").textContent = format.format(selection.length) + " archivos · ≈ " + format.format(lines) +
+      " líneas · " + (cap > overlap ? "≈ " + format.format(pages) + " pantallas" : "amplía la ventana para estimar las pantallas") +
+      ". Se cuentan las rutas, el ajuste de líneas y las cinco filas repetidas. Los archivos grandes se estiman por muestreo.";
+    const key = el("sort").value;
+    function rank(id,items) {
+      const list = el(id);
+      list.replaceChildren();
+      for (const item of Array.from(items).sort((a,b) => b[key]-a[key] || b.rows-a.rows || a.path.localeCompare(b.path)).slice(0,10)) {
+        const li = document.createElement("li"), name = document.createElement("strong");
+        const stats = document.createElement("small"), button = document.createElement("button");
+        name.textContent = item.path;
+        stats.textContent = "≈ " + format.format(item.lines) + " líneas · " + format.format(item.rows) + " filas";
+        button.textContent = "Excluir";
+        button.setAttribute("aria-label","Excluir del recorrido " + item.path);
+        button.onclick = () => {
+          excludedPaths.add(item.path); includedPaths.delete(item.path);
+          renderTree(); refreshPreview();
+          el("status").textContent = dirty ? "Pulsa Aplicar filtros para actualizar la estimación." : selection.length + " archivos seleccionados";
+        };
+        li.append(name,stats,button); list.append(li);
+      }
+      if (!list.childElementCount) list.textContent = "Sin rutas incluidas.";
+    }
+    rank("topFiles",selection); rank("topDirs",folders.values());
+    el("generate").disabled = !selection.length || dirty || loading;
+  }
+  let dirty = false;
+  el("sort").onchange = refreshPreview;
+  el("review").onclick = showPreview;
+  el("cancel").onclick = () => { cancelled = true; el("status").textContent = "Cancelando…"; };
+  function busy(value) {
+    loading = value;
+    el("cancel").hidden = !value;
+    el("tree").inert = value;
+    for (const id of ["apply","open","rules","generate"]) el(id).disabled = value;
+    if (value) { pause(); cancelled = false; }
   }
 
   async function load() {
-    pause();
-    loading = true;
-    for (const id of ["prev", "next", "open", "apply", "rules", "play", "save"]) el(id).disabled = true;
-    const excluded = nameRules();
-    scanVersion++;
+    busy(true);
+    drawVersion++; scanVersion++;
     branches.clear();
-    el("tree").inert = true;
-    entries = [];
+    treeLimits.clear();
+    blocks = null; entries = []; estimates = []; selection = []; omitted = 0; dirty = false;
     el("paper").replaceChildren();
-    el("intro").hidden = true;
-    el("route").hidden = el("viewport").hidden = true;
-    el("range").textContent = "";
-    page = 0;
+    for (const id of ["intro","route","viewport","preview","review","generate"]) el(id).hidden = true;
+    for (const id of ["prev","next","play","save"]) el(id).disabled = true;
+    el("range").textContent = el("omitted").textContent = "";
     el("repo").textContent = "Carpeta base · " + rootName;
     el("open").textContent = "Cambiar carpeta base…";
-    el("omitted").textContent = "";
-    el("status").textContent = "Leyendo archivos…";
-    let skipped = 0, failed = 0;
+    el("status").textContent = "Estimando el repositorio…";
+    const excluded = nameRules(), columns = previewGeometry().columns;
+    let failed = 0, skipped = 0, seen = 0;
     try {
-      let candidates = [];
-      if (directory) {
-        for await (const item of walk(directory, "", excluded, () => { failed++; })) {
-          candidates.push(item);
-        }
-      } else {
-        for (const item of pickedFiles) {
+      const candidates = directory ? walk(directory,"",excluded,() => failed++) : pickedFiles;
+      for await (const item of candidates) {
+        checkCancelled();
+        if (!directory) {
           let parent = "";
           const parts = item.path.split("/");
-          const blocked = parts.some((name, index) => {
-            parent = register(parent, name, index < parts.length - 1);
-            return isExcluded(parent, name, excluded);
-          });
-          if (!blocked) candidates.push(item);
+          if (parts.some((name,i) => {
+            parent = register(parent,name,i < parts.length-1);
+            return isExcluded(parent,name,excluded);
+          })) continue;
+        }
+        try {
+          const info = await estimate(item,columns);
+          if (info) estimates.push(info); else skipped++;
+        } catch { failed++; }
+        if (++seen % 50 === 0) {
+          el("status").textContent = "Estimando… " + format.format(seen) + " archivos revisados";
         }
       }
-      candidates.sort((a, b) => a.path < b.path ? -1 : Number(a.path > b.path));
-      for (const item of candidates) {
-        let content;
-        try { content = await readText(await item.getFile()); }
-        catch { failed++; continue; }
-        if (content === null) { skipped++; continue; }
-        entries.push({path: item.path, content});
-        const section = document.createElement("article");
-        const title = document.createElement("h2");
-        const body = document.createElement("pre");
-        title.textContent = item.path;
-        title.dir = "auto";
-        body.textContent = content + "\u200b";
-        section.append(title, body);
-        el("paper").append(section);
-      }
-      el("status").textContent = entries.length + " archivos de texto";
-      el("route").hidden = el("viewport").hidden = !entries.length;
-      el("route").textContent = entries[0]?.path || "";
-      el("omitted").textContent = skipped + " binarios o de codificación no admitida · " + failed + " errores al leer archivos o carpetas";
-      if (failed || skipped) el("status").textContent += " · Omitidos: " + (failed + skipped);
-      el("play").disabled = el("save").disabled = !entries.length;
+      checkCancelled();
+      estimates.sort((a,b) => a.path < b.path ? -1 : Number(a.path > b.path));
+      omitted = skipped + failed;
+      el("omitted").textContent = skipped + " binarios o de codificación no admitida · " + failed + " errores de lectura";
+      el("status").textContent = estimates.length + " archivos de texto" + (omitted ? " · Omitidos: " + omitted : "");
     } catch (error) {
-      entries = [];
-      el("paper").replaceChildren();
-      el("status").textContent = "No se pudo leer la carpeta. " + error.message;
+      estimates = [];
+      el("status").textContent = cancelled ? "Estimación cancelada. Puedes cambiar la carpeta o aplicar los filtros." : "No se pudo leer la carpeta. " + error.message;
     } finally {
-      loading = false;
+      busy(false);
       for (const path of expanded) if (!branches.has(path)) expanded.delete(path);
-      el("tree").inert = false;
-      renderTree();
-      measure();
-      el("open").disabled = el("apply").disabled = el("rules").disabled = false;
+      renderTree(); showPreview();
     }
   }
+
+  // Large selections store offsets into the original files. Only the visible
+  // blocks are attached to the reader; the measuring element is reused.
+  function partElement(title,text,last) {
+    const node = document.createElement(title ? "h2" : "pre");
+    node.textContent = text + (!title && last ? "\u200b" : "");
+    return node;
+  }
+  function sectionWith(node) {
+    const section = document.createElement("article");
+    section.append(node); return section;
+  }
+  function softCut(pre,text) {
+    // Keep the last visual row for the next chunk when a line has no newline.
+    const range = document.createRange(), node = pre.firstChild;
+    const lastTop = pre.getBoundingClientRect().bottom - lineHeight;
+    let lo = 0, hi = text.length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo+hi)/2);
+      range.setStart(node,mid); range.setEnd(node,mid+1);
+      if (range.getBoundingClientRect().top < lastTop) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo && /[\uDC00-\uDFFF]/.test(text[lo])) lo--;
+    return lo || text.length;
+  }
+
+  async function indexFile(item,sizer,index,start) {
+    const add = (title,offset,length,last,text) => {
+      sizer.replaceChildren(sectionWith(partElement(title,text,last)));
+      const height = Math.round(sizer.offsetHeight / lineHeight);
+      if (height) {
+        index.push({item,title,offset,length,last,start,rows:height});
+        start += height;
+      }
+    };
+    add(true,0,0,false,item.path);
+    let offset = item.bom;
+    const decoder = new TextDecoder(item.encoding,{fatal:true,ignoreBOM:true});
+    const encoder = new TextEncoder();
+    do {
+      checkCancelled();
+      const end = Math.min(offset + blockSize,item.file.size), last = end === item.file.size;
+      const data = await item.file.slice(offset,end).arrayBuffer();
+      // stream:true discards no bytes at the chosen cut; we reread its suffix.
+      const text = decoder.decode(data,{stream:!last});
+      if (!last) { try { decoder.decode(); } catch { /* a partial character is reread */ } }
+      if (last) { add(false,offset,end-offset,true,text); break; }
+      let cut = Math.max(text.lastIndexOf("\n"),text.lastIndexOf("\r",text.length-2)) + 1;
+      if (!cut) {
+        sizer.replaceChildren(sectionWith(partElement(false,text,false)));
+        cut = softCut(sizer.firstChild.firstChild,text);
+      }
+      const prefix = text.slice(0,cut);
+      const length = item.encoding === "utf-8" ? encoder.encode(prefix).length : prefix.length * 2;
+      add(false,offset,length,false,prefix);
+      offset += length;
+    } while (offset < item.file.size);
+    return start;
+  }
+
+  async function readWindow(start,end) {
+    let lo = 0, hi = blocks.length-1;
+    while (lo < hi) {
+      const mid = Math.floor((lo+hi)/2), block = blocks[mid];
+      if (block.start + block.rows <= start) lo = mid+1;
+      else hi = mid;
+    }
+    const first = blocks[lo], tasks = [];
+    for (let i=lo; i<blocks.length && blocks[i].start < end; i++) {
+      const b = blocks[i];
+      tasks.push((async () => {
+        const text = b.title ? b.item.path : new TextDecoder(b.item.encoding,{fatal:true,ignoreBOM:true})
+          .decode(await b.item.file.slice(b.offset,b.offset+b.length).arrayBuffer());
+        return sectionWith(partElement(b.title,text,b.last));
+      })());
+    }
+    return {start:first.start,path:first.item.path,nodes:await Promise.all(tasks)};
+  }
+
+  async function generate() {
+    if (loading || dirty || !selection.length) return;
+    busy(true); entries = []; page = 0;
+    el("preview").hidden = el("generate").hidden = true;
+    el("route").textContent = selection[0].path;
+    el("route").hidden = el("viewport").hidden = false;
+    const bytes = selection.reduce((n,item) => n + item.file.size,0);
+    // Keep the regular DOM for short documents; cap both text size and row count.
+    const virtual = bytes > 1024*1024 || selection.length > 300 ||
+      selection.reduce((n,item) => n+item.rows,0) > 16000;
+    let rows = 0, failures = 0;
+    const sizer = document.createElement("div");
+    sizer.id = "sizer"; document.body.append(sizer);
+    indexedWidth = el("viewport").clientWidth;
+    sizer.style.width = indexedWidth + "px";
+    blocks = virtual ? [] : null;
+    try {
+      for (const item of selection) {
+        checkCancelled();
+        el("status").textContent = "Generando · " + item.path;
+        const previous = blocks?.length;
+        try {
+          if (virtual) rows = await indexFile(item,sizer,blocks,rows);
+          else {
+            const text = new TextDecoder(item.encoding,{fatal:true,ignoreBOM:true}).decode(await item.file.slice(item.bom).arrayBuffer());
+            const section = sectionWith(partElement(true,item.path,false));
+            section.append(partElement(false,text,true)); el("paper").append(section);
+          }
+          entries.push(item);
+        } catch {
+          checkCancelled();
+          if (virtual) blocks.length = previous;
+          failures++;
+        }
+      }
+      checkCancelled();
+      if (!entries.length) throw Error("No se pudo leer ningún archivo de texto.");
+      totalRows = rows;
+      el("status").textContent = entries.length + " archivos de texto" + (omitted+failures ? " · Omitidos: "+(omitted+failures) : "");
+      busy(false); el("save").disabled = false; el("review").hidden = false;
+      measure();
+    } catch (error) {
+      busy(false); showPreview();
+      el("status").textContent = cancelled ? "Generación cancelada." : error.message;
+    } finally { sizer.remove(); }
+  }
+  el("generate").onclick = generate;
 
   el("open").onclick = async () => {
     if (window.showDirectoryPicker) {
@@ -426,14 +729,35 @@
     await load();
   };
   el("apply").onclick = load;
-  el("save").onclick = () => {
-    const parts = entries.flatMap(({path, content}) => [path, "\n", content, "\n\n"]);
-    const url = URL.createObjectURL(new Blob(parts, {type: "text/plain;charset=utf-8"}));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = rootName + "-hoard.txt";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  el("save").onclick = async () => {
+    if (loading) return;
+    busy(true);
+    el("review").disabled = el("save").disabled = true;
+    try {
+      const parts = [];
+      for (const item of entries) {
+        checkCancelled();
+        parts.push(item.path, "\n");
+        if (item.encoding === "utf-8") parts.push(item.file.slice(item.bom));
+        else {
+          const decoder = new TextDecoder(item.encoding,{fatal:true,ignoreBOM:true});
+          for (let offset=item.bom; offset<item.file.size; offset+=blockSize) {
+            checkCancelled();
+            const end = Math.min(item.file.size,offset+blockSize);
+            const bytes = await item.file.slice(offset,end).arrayBuffer();
+            parts.push(new Blob([decoder.decode(bytes,{stream:end<item.file.size})]));
+          }
+        }
+        parts.push("\n\n");
+      }
+      const url = URL.createObjectURL(new Blob(parts, {type: "text/plain;charset=utf-8"}));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = rootName + "-hoard.txt";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) { el("status").textContent = error.message; }
+    finally { busy(false); el("review").disabled = el("save").disabled = false; }
   };
 
   const demo = el("demo-files").textContent;
@@ -442,7 +766,7 @@
     pickedFiles = JSON.parse(demo).map(({path, content}) => ({
       path, getFile: () => new Blob([content])
     }));
-    load().then(() => el("play").click());
+    load();
   }
 </script>
 </html>

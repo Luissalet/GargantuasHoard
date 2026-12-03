@@ -55,6 +55,8 @@ def test_exclusion_explorer(tmp_path, native):
                 page.get_by_role("button", name="Elegir carpeta base…").click()
             chooser.value.set_files(repo)
         page.locator("#apply:enabled").wait_for(state="attached")
+        page.locator("#generate").click()
+        page.locator("#save:enabled").wait_for()
         assert page.locator("#repo").inner_text() == "Carpeta base · example"
         if native:
             page.get_by_role("button", name="Cambiar carpeta base…").click()
@@ -68,6 +70,8 @@ def test_exclusion_explorer(tmp_path, native):
         def apply():
             page.locator("#apply").click()
             page.locator("#apply:enabled").wait_for()
+            page.locator("#generate").click()
+            page.locator("#save:enabled").wait_for()
         paths = page.locator("article h2")
         assert sorted(paths.all_text_contents()) == ["a/keep.txt", "a/shared.txt", "b/shared.txt"]
         assert box("root, copy.txt").is_checked() and box("cache").is_checked()
@@ -100,6 +104,8 @@ def test_exclusion_explorer(tmp_path, native):
         (another / "visible.txt").write_text("ok")
         page.locator("#picker").set_input_files(another)
         page.wait_for_function("document.querySelector('#repo').textContent === 'Carpeta base · another' && !document.querySelector('#apply').disabled")
+        page.locator("#generate").click()
+        page.locator("#save:enabled").wait_for()
         assert paths.all_text_contents() == ["visible.txt"] and box("cache").is_checked()
         browser.close()
 
@@ -118,6 +124,7 @@ def test_capture_sequence(tmp_path):
         page = browser.new_page(viewport={"width": 900, "height": 640})
         page.goto((Path(__file__).resolve().parents[1] / "index.html").as_uri())
         page.locator("#picker").set_input_files(repo)
+        page.locator("#generate").click()
         page.wait_for_selector("#play:enabled")
         assert page.locator("article h2").all_text_contents() == ["first.txt", "last.txt"]
         assert "Omitidos: 1" in page.locator("#status").inner_text()
@@ -169,6 +176,8 @@ def test_portable_demo_plays_its_own_sources():
         page.clock.install(time="2026-01-01T10:00:00Z")
         page.clock.pause_at("2026-01-01T10:01:00Z")
         page.goto((root / "demo" / "Gargantua.html").as_uri())
+        page.locator("#generate").click()
+        page.locator("#play").click()
         page.wait_for_function("document.querySelector('#play').textContent === 'Pausar'")
         paths = page.locator("article h2").all_text_contents()
         assert {"Gargantua.cmd", "index.html", "server.py", "tests/test_reader.py"} <= set(paths)

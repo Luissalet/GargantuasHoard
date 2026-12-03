@@ -48,6 +48,8 @@ def test_reader_keeps_files_when_a_subfolder_becomes_unreadable():
         }""")
         page.locator("#open").click()
         page.locator("#apply:enabled").wait_for(state="attached")
+        page.locator("#generate").click()
+        page.locator("#save:enabled").wait_for()
         assert page.locator("article h2").all_text_contents() == [
             "interrupted/before.txt", "sibling.txt"
         ]
@@ -91,6 +93,8 @@ def test_mcp_reader_preserves_literal_global_names(tmp_path):
         page.goto(url)
         page.locator("#picker").set_input_files(repo)
         page.locator("#apply:enabled").wait_for(state="attached")
+        page.locator("#generate").click()
+        page.locator("#save:enabled").wait_for()
         assert page.locator("article h2").all_text_contents() == [
             "a/archive", "a/old.txt", "b/one, path.txt"
         ]
@@ -99,6 +103,8 @@ def test_mcp_reader_preserves_literal_global_names(tmp_path):
         page.get_by_role("checkbox", name="Excluir a/archive, old.txt", exact=True).uncheck()
         page.locator("#apply").click()
         page.locator("#apply:enabled").wait_for(state="attached")
+        page.locator("#generate").click()
+        page.locator("#save:enabled").wait_for()
         assert page.locator("article h2").all_text_contents() == [
             "a/archive", "a/archive, old.txt", "a/old.txt", "b/one, path.txt"
         ]
