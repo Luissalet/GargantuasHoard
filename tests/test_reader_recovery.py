@@ -98,7 +98,7 @@ def test_mcp_reader_preserves_literal_global_names(tmp_path):
         assert page.locator("article h2").all_text_contents() == [
             "a/archive", "a/old.txt", "b/one, path.txt"
         ]
-        page.locator("summary").click()
+        page.locator("#open-tree").click()
         page.get_by_role("button", name="Expandir a", exact=True).click()
         page.get_by_role("checkbox", name="Excluir a/archive, old.txt", exact=True).uncheck()
         page.locator("#apply").click()

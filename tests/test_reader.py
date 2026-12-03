@@ -63,14 +63,16 @@ def test_exclusion_explorer(tmp_path, native):
             page.get_by_role("button", name="Cambiar carpeta base…").click()
             assert page.evaluate("window.reopenedAtBase")
             assert page.locator("#repo").inner_text() == "Carpeta base · example"
-        page.locator("summary").click()
+        page.locator("#open-tree").click()
         def box(path):
+            if not page.locator("#tree-dialog").is_visible():
+                page.locator("#open-tree").click()
             return page.get_by_role("checkbox", name="Excluir " + path, exact=True)
         def expand(path):
             page.get_by_role("button", name="Expandir " + path, exact=True).click()
         def apply():
             page.locator("#apply").click()
-            page.locator("#apply:enabled").wait_for()
+            page.locator("#apply:enabled").wait_for(state="attached")
             page.locator("#generate").click()
             page.locator("#save:enabled").wait_for()
         paths = page.locator("article h2")
@@ -160,10 +162,10 @@ def test_capture_sequence(tmp_path):
             page.locator("#save").click()
         output = Path(downloaded.value.path()).read_text(encoding="utf-8")
         assert output.startswith("first.txt\nrow 0") and output.endswith("END\n\n")
-        page.locator("summary").click()
+        page.locator("#open-tree").click()
         page.locator("#rules").fill("first.txt")
         page.locator("#apply").click()
-        page.wait_for_selector("#apply:enabled")
+        page.wait_for_selector("#apply:enabled", state="attached")
         assert "first.txt" not in page.locator("article h2").all_text_contents()
         browser.close()
 

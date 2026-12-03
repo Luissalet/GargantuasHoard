@@ -1,4 +1,5 @@
 import codecs
+import json
 import math
 import os
 import re
@@ -11,6 +12,55 @@ from mcp.server.fastmcp import FastMCP
 server = FastMCP("Gargantua's Hoard")
 
 DEFAULT_EXCLUSIONS = {".git", ".github", "node_modules", ".venv", "__pycache__", "dist", "build", ".env", ".env.local"}
+
+
+def _exclusion_matcher(names, patterns):
+    rules = []
+    for raw in patterns or []:
+        for line in raw.splitlines():
+            if line.lstrip().startswith('"'):
+                try:
+                    literal = json.loads(line)
+                except ValueError:
+                    pass
+                else:
+                    if isinstance(literal, str):
+                        rules.append((re.compile(re.escape(literal)), False, False, False))
+                        continue
+            if line.lstrip().startswith("#"):
+                continue
+            for value in line.split(","):
+                value = value.strip()
+                include = value.startswith("!")
+                body = value.removeprefix("!")
+                if not body or body.startswith("#"):
+                    continue
+                if re.fullmatch(r"[^/\\]+\\\*", body):
+                    body = body[:-2] + "*"
+                else:
+                    body = body.replace("\\", "/")
+                folder_only = body.endswith("/")
+                body = body.removesuffix("/")
+                by_path = "/" in body
+                parts = body.removeprefix("/").split("/")
+                chunks = []
+                for i, part in enumerate(parts):
+                    if part == "**":
+                        chunks.append(r"[\s\S]*" if i == len(parts) - 1 else r"(?:[^/]+/)*")
+                    else:
+                        chunks.extend("[^/]*" if ch == "*" else "[^/]" if ch == "?" else re.escape(ch)
+                                      for ch in re.sub(r"\*+", "*", part))
+                        if i < len(parts) - 1:
+                            chunks.append("/")
+                rules.append((re.compile("".join(chunks)), by_path, folder_only, include))
+
+    def matches(path, name, folder):
+        for regex, by_path, folder_only, include in reversed(rules):
+            if (not folder_only or folder) and regex.fullmatch(path if by_path else name):
+                return not include
+        return name in names
+
+    return matches
 
 
 def _interval_milliseconds(seconds: float) -> int:
@@ -53,13 +103,14 @@ def _sample_file(path: Path, columns: int):
 
 @server.tool()
 def estimate_repository(root: str, exclude: list[str] | None = None, exclude_paths: list[str] | None = None,
-                        columns: int = 100, rows_per_screen: int = 30, seconds_per_screen: float = 2) -> dict:
+                        columns: int = 100, rows_per_screen: int = 30, seconds_per_screen: float = 2,
+                        exclude_patterns: list[str] | None = None) -> dict:
     """Estimate lines and screens, ranking files and folders by lines and wrapped rows without generating pages."""
     interval_ms = _interval_milliseconds(seconds_per_screen)
     base = Path(root).resolve(strict=True)
     if not base.is_dir() or columns < 1 or rows_per_screen <= 5:
         raise ValueError("Choose a directory, positive column count and at least six rows per screen.")
-    names = DEFAULT_EXCLUSIONS if exclude is None else set(exclude)
+    matches = _exclusion_matcher(DEFAULT_EXCLUSIONS if exclude is None else set(exclude), exclude_patterns)
     blocked = set(exclude_paths or [])
     files, folders = {}, {}
     omitted = 0
@@ -73,7 +124,8 @@ def estimate_repository(root: str, exclude: list[str] | None = None, exclude_pat
         children = []
         for name in dirs:
             path = parent / name
-            if name in names or path.relative_to(base).as_posix() in blocked:
+            key = path.relative_to(base).as_posix()
+            if key in blocked or matches(key, name, True):
                 continue
             try:
                 if path.resolve(strict=True) == path:
@@ -85,7 +137,7 @@ def estimate_repository(root: str, exclude: list[str] | None = None, exclude_pat
             path = parent / name
             relative = path.relative_to(base)
             key = relative.as_posix()
-            if name in names or key in blocked or path.is_symlink() or not path.is_file():
+            if key in blocked or matches(key, name, False) or path.is_symlink() or not path.is_file():
                 continue
             try:
                 sampled = _sample_file(path, columns)
@@ -116,13 +168,14 @@ def estimate_repository(root: str, exclude: list[str] | None = None, exclude_pat
 
 @server.tool()
 def prepare_reader(exclude: list[str] | None = None, exclude_paths: list[str] | None = None,
-                   seconds_per_screen: float | None = None) -> str:
+                   seconds_per_screen: float | None = None, exclude_patterns: list[str] | None = None) -> str:
     """Prepare a reader link with global exclusion names and exact repo-relative paths."""
     url = Path(__file__).with_name("index.html").resolve().as_uri()
     options = [("exclude_name", name) for name in exclude or []]
     if exclude == []:
         options.append(("exclude", ""))
     options.extend(("exclude_path", path) for path in exclude_paths or [])
+    options.extend(("exclude_pattern", pattern) for pattern in exclude_patterns or [])
     if seconds_per_screen is not None:
         options.append(("seconds_per_screen", str(_interval_milliseconds(seconds_per_screen) / 1000)))
     if options:

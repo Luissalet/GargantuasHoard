@@ -7,7 +7,7 @@
   :root { color-scheme: dark; font: 16px/1.5 "Segoe UI", sans-serif; background: #171a18; color: #efefe7 }
   * { box-sizing: border-box }
   body { margin: 0; height: 100dvh; display: flex; flex-direction: column }
-  header, footer, details { padding: .8rem clamp(1rem, 3vw, 3rem); background: #212521 }
+  header, footer { padding: .8rem clamp(1rem, 3vw, 3rem); background: #212521 }
   header, footer, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem }
   header { border-bottom: 1px solid #444a42 }
   h1 { font: 600 1.65rem Georgia, serif; margin: 0 }
@@ -17,10 +17,17 @@
   button:disabled { opacity: .48; cursor: default }
   .primary { color: #1c2317; background: #c7de97; border-color: #c7de97; font-weight: 600 }
   :focus-visible { outline: 2px solid #deefa8; outline-offset: 3px }
-  details { border-bottom: 1px solid #444a42; max-height: 54vh; overflow: auto }
-  .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; margin: .65rem 0 }
-  .filters h2 { font-size: .95rem; margin: 0 0 .25rem }
-  #tree { max-height: 24vh; overflow: auto; border: 1px solid #4d554b; padding: .3rem; border-radius: 5px }
+  .filters { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 3fr) minmax(16rem, 1fr) }
+  .rules-panel { padding: 1rem; border-left: 1px solid #444a42; overflow: auto }
+  .rules-panel h3 { margin-top: 0 }
+  .dialog-actions { padding: .7rem 1.2rem; border-top: 1px solid #444a42 }
+  #tree-dialog { width: min(94vw, 88rem); max-width: 100vw; height: 90dvh; max-height: 96dvh; padding: 0;
+    background: #212521; color: inherit; border: 1px solid #61685d; border-radius: 8px }
+  #tree-dialog[open] { display: flex; flex-direction: column }
+  #tree-dialog::backdrop { background: rgb(9 12 9 / 75%) }
+  .tree-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem 1.2rem }
+  .tree-heading h2 { margin: 0; font: 600 1.35rem Georgia, serif }
+  #tree { flex: 1; min-height: 0; overflow: auto; padding: .7rem 1.2rem; background: #191d19; border-top: 1px solid #444a42 }
   #tree ul { list-style: none; padding: 0; margin: 0 }
   #tree ul ul { padding-inline-start: 1.15rem; border-left: 1px solid #555d51; margin-left: .65rem }
   .node { display: flex; align-items: center; min-height: 1.8rem }
@@ -30,8 +37,10 @@
   .node input { flex: none }
   .node.file { padding-left: 1.75rem }
   .node small { color: #b7c8a9; white-space: nowrap }
-  @media (max-width: 650px) { .filters { grid-template-columns: 1fr } }
-  summary { cursor: pointer; width: fit-content }
+  @media (max-width: 650px) {
+    .filters { grid-template-columns: 1fr; grid-template-rows: minmax(0,1fr) minmax(0,auto) }
+    .rules-panel { max-height: 25dvh; padding: .5rem 1rem }
+  }
   textarea { display: block; width: min(100%, 56rem); margin: .4rem 0; padding: .45rem .7rem; resize: vertical }
   label, #status, #omitted { color: #c6cdc2; font-size: .9rem }
   main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable }
@@ -72,21 +81,20 @@
 <header>
   <h1>Gargantua’s Hoard</h1><span id="repo">Carpeta base sin seleccionar</span>
   <button id="open" class="primary">Elegir carpeta base…</button>
+  <button id="open-tree" aria-haspopup="dialog" aria-controls="tree-dialog">Exclusiones</button>
   <button id="save" disabled>Exportar .txt</button>
   <input type="file" id="picker" webkitdirectory multiple hidden>
 </header>
-<details id="filters">
-  <summary>Exclusiones</summary>
+<dialog id="tree-dialog" aria-labelledby="tree-heading">
+  <div class="tree-heading"><h2 id="tree-heading">Árbol de exclusiones</h2><label><input id="only-excluded" type="checkbox"> Solo excluidos</label><button id="close-tree" autofocus>Cerrar</button></div>
   <div class="filters">
-  <section><h2 id="tree-heading">Marca las rutas que quieres excluir</h2>
-    <div id="tree" role="group" aria-labelledby="tree-heading">Abre una carpeta para ver sus archivos.</div>
-  </section>
-  <section><h2>Excluir por nombre</h2>
-  <label for="rules">Nombres de carpetas o archivos, separados por comas o saltos de línea. Si un nombre contiene una coma, ponlo entre comillas dobles en una línea aparte. Se aplican a cualquier profundidad.</label>
-  <textarea id="rules" rows="2" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
+  <div id="tree" role="group" aria-label="Marca las rutas que quieres excluir">Elige una carpeta base para ver sus archivos.</div>
+  <section class="rules-panel"><h3>Nombres y patrones</h3>
+  <label for="rules">Separa las reglas con comas o saltos de línea. <code>run_df1*</code> excluye los nombres que empiezan así. <code>logs/**/*.txt</code> busca dentro de una ruta. Para un nombre literal con coma, usa comillas dobles en una línea aparte.</label>
+  <textarea id="rules" rows="4" spellcheck="false">.git, .github, node_modules, .venv, __pycache__, dist, build, .env, .env.local</textarea>
   </section></div>
-  <div class="row"><button id="apply" disabled>Aplicar filtros</button><span id="omitted"></span></div>
-</details>
+  <div class="row dialog-actions"><button id="apply" class="primary" disabled>Aplicar filtros</button><span id="omitted"></span></div>
+</dialog>
 <main id="reader" tabindex="0" aria-label="Contenido del repositorio">
   <div id="intro"><h2>Leer un repositorio</h2><p>Elige su carpeta base en el explorador. Las rutas se mostrarán desde esa carpeta.</p></div>
   <section id="preview" hidden>
@@ -124,9 +132,10 @@
   const initialNames = options.getAll("exclude_name");
   if (initialNames.length) {
     el("rules").value = initialNames.map(name =>
-      /[",\r\n]/.test(name) || name.trim() !== name ? JSON.stringify(name) : name
+      /[",*?!#/\\\r\n]/.test(name) || name.trim() !== name ? JSON.stringify(name) : name
     ).join("\n");
   } else if (initialRules !== null) el("rules").value = initialRules;
+  for (const pattern of options.getAll("exclude_pattern")) el("rules").value += "\n" + pattern;
   let directory, pickedFiles, rootName, entries = [];
   const excludedPaths = new Set(options.getAll("exclude_path"));
   const includedPaths = new Set();
@@ -136,28 +145,64 @@
   let estimates = [], selection = [], blocks = null, indexedWidth = 0;
   let cancelled = false, drawVersion = 0, playVersion = 0, omitted = 0;
   const treeLimits = new Map();
+  let recommendedPath = "";
   const format = new Intl.NumberFormat("es-ES");
   function checkCancelled() {
     if (cancelled) throw new DOMException("Operación cancelada", "AbortError");
   }
-  function isExcluded(path, name, names) {
-    return excludedPaths.has(path) || (names.has(name) && !includedPaths.has(path));
+  function isExcluded(path, name, matches, folder) {
+    return excludedPaths.has(path) || (!includedPaths.has(path) && matches(path, name, folder));
+  }
+  function compilePattern(raw) {
+    const include = raw.startsWith("!");
+    let rule = include ? raw.slice(1) : raw;
+    if (!rule || raw.startsWith("#")) return null;
+    // Accept a Markdown-escaped trailing star on a bare prefix as well.
+    rule = /^[^/\\]+\\\*$/.test(rule) ? rule.slice(0,-2) + "*" : rule.replaceAll("\\","/");
+    const foldersOnly = rule.endsWith("/");
+    const body = foldersOnly ? rule.slice(0,-1) : rule;
+    const byPath = body.includes("/");
+    const parts = body.replace(/^\//,"").split("/");
+    let expression = "";
+    for (const [i,part] of parts.entries()) {
+      if (part === "**") {
+        expression += i === parts.length - 1 ? "[\\s\\S]*" : "(?:[^/]+/)*";
+        continue;
+      }
+      for (const ch of part.replace(/\*+/g,"*")) {
+        if (ch === "*") expression += "[^/]*";
+        else if (ch === "?") expression += "[^/]";
+        else expression += "\\^$.+()[]{}|".includes(ch) ? "\\" + ch : ch;
+      }
+      if (i < parts.length - 1) expression += "/";
+    }
+    const regex = new RegExp("^(?:" + expression + ")(?![\\s\\S])","u");
+    return {include, matches:(path,name,folder) => (!foldersOnly || folder) && regex.test(byPath ? path : name)};
   }
   function nameRules() {
-    const names = new Set();
+    const rules = [];
     for (const line of el("rules").value.split("\n")) {
       if (line.trimStart().startsWith('"')) {
         try {
-          names.add(JSON.parse(line));
-          continue;
-        } catch { /* Leave incomplete quoted lines editable as plain text. */ }
+          const literal = JSON.parse(line);
+          if (typeof literal === "string") {
+            rules.push({include:false, matches:(_path,name) => name === literal});
+            continue;
+          }
+        } catch { /* The user may still be typing a quoted name. */ }
       }
-      for (const name of line.split(",")) {
-        const trimmed = name.trim();
-        if (trimmed) names.add(trimmed);
+      if (line.trimStart().startsWith("#")) continue;
+      for (const text of line.split(",")) {
+        const rule = compilePattern(text.trim());
+        if (rule) rules.push(rule);
       }
     }
-    return names;
+    return (path,name,folder) => {
+      for (let i=rules.length-1; i>=0; i--) {
+        if (rules[i].matches(path,name,folder)) return !rules[i].include;
+      }
+      return false;
+    };
   }
   let page = 0, capacity = 0, totalRows = 0, loading = false;
   const lineHeight = 24, overlap = 5;
@@ -319,19 +364,40 @@
   }
 
   function renderTree() {
-    if (!rootName || !el("filters").open) return;
+    if (!rootName || !el("tree-dialog").open) return;
     const names = nameRules();
+    const onlyExcluded = el("only-excluded").checked;
     const partial = new Set();
     for (const path of excludedPaths) {
       for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) partial.add(path.slice(0, i));
     }
+    if (onlyExcluded) {
+      for (const [parent, children] of branches) {
+        if (!parent || partial.has(parent)) continue;
+        for (const [name, folder] of children) {
+          if (isExcluded(parent + "/" + name, name, names, folder)) {
+            partial.add(parent);
+            for (let i = parent.indexOf("/"); i >= 0; i = parent.indexOf("/", i+1)) partial.add(parent.slice(0,i));
+            break;
+          }
+        }
+      }
+    }
     const active = document.activeElement;
-    function list(parent) {
+    function list(parent, inherited = false) {
       const ul = document.createElement("ul");
-      const children = [...(branches.get(parent) || [])].sort(([a, ad], [b, bd]) =>
+      const children = [...(branches.get(parent) || [])].filter(([name,folder]) => {
+        if (!onlyExcluded || inherited) return true;
+        const path = parent ? parent + "/" + name : name;
+        return partial.has(path) || isExcluded(path,name,names,folder);
+      }).sort(([a, ad], [b, bd]) =>
         Number(bd) - Number(ad) || a.localeCompare(b, "es", {numeric: true}));
       const limit = treeLimits.get(parent) || 100;
-      for (const [name, folder] of children.slice(0, limit)) {
+      const visible = children.filter(([name],index) => {
+        const path = parent ? parent + "/" + name : name;
+        return index < limit || excludedPaths.has(path) || recommendedPath.startsWith(path + "/");
+      });
+      for (const [name, folder] of visible) {
         const path = parent ? parent + "/" + name : name;
         const li = document.createElement("li");
         const row = document.createElement("div");
@@ -341,24 +407,24 @@
         box.type = "checkbox";
         box.dataset.path = path;
         box.setAttribute("aria-label", "Excluir " + path);
-        box.checked = isExcluded(path, name, names);
+        box.checked = inherited || isExcluded(path, name, names, folder);
+        box.disabled = inherited;
         box.indeterminate = folder && !box.checked && partial.has(path);
         label.append(box, document.createTextNode(name));
-        if (names.has(name)) {
+        if (names(path, name, folder) && !inherited) {
           const reason = document.createElement("small");
-          reason.textContent = includedPaths.has(path) ? "incluido aquí" : "por nombre";
+          reason.textContent = includedPaths.has(path) ? "incluido aquí" : "por regla";
           label.append(reason);
         }
         if (folder) {
           const toggle = document.createElement("button");
-          const open = expanded.has(path) && !box.checked;
+          const open = expanded.has(path);
           toggle.textContent = open ? "▾" : "▸";
           toggle.dataset.path = path;
           toggle.setAttribute("aria-label", (open ? "Contraer " : "Expandir ") + path);
           toggle.setAttribute("aria-expanded", String(open));
-          toggle.disabled = box.checked;
           row.append(toggle);
-          if (open && branches.get(path)?.size) li.append(list(path));
+          if (open && branches.get(path)?.size) li.append(list(path, box.checked));
           else if (open) {
             const note = document.createElement("small");
             note.textContent = branches.has(path) ? "Carpeta vacía" : "Leyendo carpeta…";
@@ -369,17 +435,18 @@
         li.prepend(row);
         ul.append(li);
       }
-      if (children.length > limit) {
+      if (children.length > visible.length) {
         const more = document.createElement("button");
         more.dataset.more = parent;
-        more.textContent = "Mostrar más (" + (children.length - limit) + ")";
+        more.textContent = "Mostrar más (" + (children.length - visible.length) + ")";
         const li = document.createElement("li"); li.append(more); ul.append(li);
       }
       return ul;
     }
     const tree = el("tree");
     const scroll = tree.scrollTop;
-    tree.replaceChildren(branches.get("")?.size ? list("") : "Esta carpeta está vacía.");
+    const rootList = list("");
+    tree.replaceChildren(rootList.childElementCount ? rootList : onlyExcluded ? "No hay rutas excluidas." : "Esta carpeta está vacía.");
     if (active?.dataset.path) {
       tree.querySelector(active.tagName + '[data-path="' + CSS.escape(active.dataset.path) + '"]')?.focus({preventScroll:true});
     }
@@ -429,7 +496,9 @@
   el("tree").onchange = event => {
     const box = event.target;
     const path = box.dataset.path;
-    const byName = nameRules().has(path.split("/").pop());
+    const name = path.split("/").pop();
+    const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    const byName = nameRules()(path, name, branches.get(parent)?.get(name));
     excludedPaths.delete(path);
     includedPaths.delete(path);
     if (box.checked && !byName) excludedPaths.add(path);
@@ -439,14 +508,23 @@
     renderTree();
   };
   el("rules").oninput = () => { filtersChanged(); renderTree(); };
-  el("filters").ontoggle = () => { if (el("filters").open) { pause(); renderTree(); } };
+  el("open-tree").onclick = () => {
+    pause();
+    el("tree-dialog").showModal();
+    renderTree();
+    const box = el("tree").querySelector('input[data-path="' + CSS.escape(recommendedPath) + '"]');
+    if (box) box.scrollIntoView({block:"nearest"});
+  };
+  el("close-tree").onclick = () => el("tree-dialog").close();
+  el("only-excluded").onchange = renderTree;
+  el("tree-dialog").onclose = () => { if (dirty && !loading) load(); };
 
   async function* walk(folder, parent, excluded, onDirectoryError) {
     branches.set(parent, new Map());
     for await (const handle of folder.values()) {
       checkCancelled();
       const path = register(parent, handle.name, handle.kind === "directory");
-      if (isExcluded(path, handle.name, excluded)) continue;
+      if (isExcluded(path, handle.name, excluded, handle.kind === "directory")) continue;
       if (handle.kind === "directory") {
         try { yield* walk(handle, path, excluded, onDirectoryError); }
         catch (error) { checkCancelled(); onDirectoryError(); }
@@ -527,9 +605,9 @@
     let lines = 0, rows = 0;
     selection = estimates.filter(item => {
       let path = "";
-      return !item.path.split("/").some(name => {
+      return !item.path.split("/").some((name, i, parts) => {
         path = path ? path + "/" + name : name;
-        return isExcluded(path,name,names);
+        return isExcluded(path,name,names,i < parts.length - 1);
       });
     });
     for (const item of selection) {
@@ -561,6 +639,10 @@
         button.setAttribute("aria-label","Excluir del recorrido " + item.path);
         button.onclick = () => {
           excludedPaths.add(item.path); includedPaths.delete(item.path);
+          recommendedPath = item.path;
+          for (let i = item.path.indexOf("/"); i >= 0; i = item.path.indexOf("/",i+1)) {
+            expanded.add(item.path.slice(0,i));
+          }
           renderTree(); refreshPreview();
           el("status").textContent = dirty ? "Pulsa Aplicar filtros para actualizar la estimación." : selection.length + " archivos seleccionados";
         };
@@ -579,6 +661,7 @@
     loading = value;
     el("cancel").hidden = !value;
     el("tree").inert = value;
+    el("open-tree").disabled = value;
     for (const id of ["apply","open","rules","generate"]) el(id).disabled = value;
     if (value) { pause(); cancelled = false; }
     else updateClock();
@@ -608,7 +691,7 @@
           const parts = item.path.split("/");
           if (parts.some((name,i) => {
             parent = register(parent,name,i < parts.length-1);
-            return isExcluded(parent,name,excluded);
+            return isExcluded(parent,name,excluded,i < parts.length-1);
           })) continue;
         }
         try {
@@ -780,6 +863,8 @@
     el("picker").click();
   };
   function resetTree() {
+    el("only-excluded").checked = false;
+    recommendedPath = "";
     if (rootName) excludedPaths.clear();
     includedPaths.clear();
     expanded.clear();
@@ -797,7 +882,7 @@
     event.target.value = "";
     await load();
   };
-  el("apply").onclick = load;
+  el("apply").onclick = () => { el("tree-dialog").close(); load(); };
   el("save").onclick = async () => {
     if (loading) return;
     busy(true);
