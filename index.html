@@ -11,6 +11,8 @@
   header, footer, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem }
   header { border-bottom: 1px solid #444a42 }
   h1 { font: 600 1.65rem Georgia, serif; margin: 0 }
+  .logo { flex: 0 0 auto; display: block }
+  .goto input { width: 4.5rem }
   #repo { color: #bac2b6; flex: 1; overflow-wrap: anywhere }
   button, textarea { font: inherit; color: inherit; background: #2e342e; border: 1px solid #61685d; border-radius: 5px }
   button { cursor: pointer; padding: .35rem .85rem }
@@ -85,6 +87,7 @@
   output { min-width: 5rem }
 </style>
 <header>
+  <svg class="logo" width="30" height="30" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect x="1" y="1" width="30" height="30" rx="7" fill="#c7de97"/><g fill="#1c2317"><rect x="8" y="9" width="16" height="2.4" rx="1.2"/><rect x="8" y="14.8" width="16" height="2.4" rx="1.2"/><rect x="8" y="20.6" width="11" height="2.4" rx="1.2"/></g></svg>
   <h1>Gargantua’s Hoard</h1><span id="repo">Carpeta base sin seleccionar</span>
   <button id="open" class="primary">Elegir carpeta base…</button>
   <button id="open-tree" aria-haspopup="dialog" aria-controls="tree-dialog">Exclusiones</button>
@@ -131,7 +134,7 @@
   <button id="review" hidden>Revisar estimación</button>
   <button id="cancel" hidden>Cancelar</button>
   <button id="play" disabled>Iniciar recorrido</button>
-  <button id="prev" disabled>Anterior</button><button id="next" disabled>Siguiente</button>
+  <button id="prev" disabled>Anterior</button><button id="next" disabled>Siguiente</button><label class="goto" for="goto">Pantalla <input id="goto" type="number" min="1" value="1" inputmode="numeric" disabled></label>
   <label for="seconds">Segundos por pantalla <input id="seconds" type="number" min="0.1" step="any" value="2"></label>
   <span id="eta" role="timer" aria-live="off"></span>
   </div><div class="reading-status">
@@ -334,6 +337,9 @@
     }
     el("prev").disabled = page === 0;
     el("next").disabled = page + 1 >= pages;
+    el("goto").disabled = pages < 2;
+    el("goto").max = pages || 1;
+    if (document.activeElement !== el("goto")) el("goto").value = pages ? page + 1 : 1;
     el("play").disabled = pages < 2;
     if (pages < 2) pause();
     else updateClock();
@@ -354,8 +360,28 @@
   }
   new ResizeObserver(measure).observe(el("viewport"));
 
+  function goToPage(target) {
+    const pages = pageCount();
+    if (!pages) return;
+    const n = Math.max(1, Math.min(pages, Math.round(target)));
+    if (!Number.isFinite(n)) return;
+    pause(); elapsed = 0; page = n - 1; displayPage();
+  }
   el("prev").onclick = () => { pause(); elapsed = 0; page--; displayPage(); };
   el("next").onclick = () => { pause(); elapsed = 0; page++; displayPage(); };
+  el("goto").onchange = () => goToPage(el("goto").valueAsNumber);
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    const node = event.target;
+    if (node && (node.tagName === "INPUT" || node.tagName === "TEXTAREA" || node.isContentEditable)) return;
+    if (el("viewport").hidden) return;
+    const pages = pageCount();
+    const jump = to => { if (to !== page && to >= 0 && to < pages) { pause(); elapsed = 0; page = to; displayPage(); event.preventDefault(); } };
+    if (event.key === "ArrowRight" || event.key === "PageDown") jump(page + 1);
+    else if (event.key === "ArrowLeft" || event.key === "PageUp") jump(page - 1);
+    else if (event.key === "Home") jump(0);
+    else if (event.key === "End") jump(pages - 1);
+  });
   el("play").onclick = () => {
     if (clockTimer) { pause(); return; }
     const restart = page + 1 >= pageCount();
@@ -723,8 +749,28 @@
     else updateClock();
   }
 
+  function storeKey(name) { return name ? "gargantua.excl." + name : ""; }
+  function persistExclusions() {
+    if (!rootName) return;
+    try { localStorage.setItem(storeKey(rootName),
+      JSON.stringify({ paths: [...excludedPaths], included: [...includedPaths], rules: el("rules").value })); } catch { /* Storage can be disabled. */ }
+  }
+  function loadStored(name) {
+    let raw = null;
+    try { raw = localStorage.getItem(storeKey(name)); } catch { /* Storage can be disabled. */ }
+    if (!raw) return false;
+    try {
+      const data = JSON.parse(raw);
+      excludedPaths.clear(); for (const path of data.paths || []) excludedPaths.add(path);
+      includedPaths.clear(); for (const path of data.included || []) includedPaths.add(path);
+      if (typeof data.rules === "string") el("rules").value = data.rules;
+      return true;
+    } catch { return false; }
+  }
+
   async function load() {
     busy(true);
+    persistExclusions();
     drawVersion++; scanVersion++;
     branches.clear();
     treeLimits.clear();
@@ -910,6 +956,7 @@
         directory = selected;
         pickedFiles = null;
         rootName = directory.name;
+        loadStored(rootName);
         await load();
         return;
       } catch (error) {
@@ -935,6 +982,7 @@
       getFile: () => file
     }));
     rootName = files[0].webkitRelativePath.split("/")[0];
+    loadStored(rootName);
     event.target.value = "";
     await load();
   };
