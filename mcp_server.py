@@ -13,6 +13,12 @@ server = FastMCP("Gargantua's Hoard")
 DEFAULT_EXCLUSIONS = {".git", ".github", "node_modules", ".venv", "__pycache__", "dist", "build", ".env", ".env.local"}
 
 
+def _interval_milliseconds(seconds: float) -> int:
+    if not math.isfinite(seconds) or not 0.1 <= seconds <= (2**53 - 1) / 1000:
+        raise ValueError("Choose a finite interval of at least 0.1 seconds.")
+    return math.floor(seconds * 1000 + 0.5)
+
+
 def _sample_file(path: Path, columns: int):
     chunk = 4096
     with path.open("rb") as stream:
@@ -47,8 +53,9 @@ def _sample_file(path: Path, columns: int):
 
 @server.tool()
 def estimate_repository(root: str, exclude: list[str] | None = None, exclude_paths: list[str] | None = None,
-                        columns: int = 100, rows_per_screen: int = 30) -> dict:
+                        columns: int = 100, rows_per_screen: int = 30, seconds_per_screen: float = 2) -> dict:
     """Estimate lines and screens, ranking files and folders by lines and wrapped rows without generating pages."""
+    interval_ms = _interval_milliseconds(seconds_per_screen)
     base = Path(root).resolve(strict=True)
     if not base.is_dir() or columns < 1 or rows_per_screen <= 5:
         raise ValueError("Choose a directory, positive column count and at least six rows per screen.")
@@ -101,19 +108,23 @@ def estimate_repository(root: str, exclude: list[str] | None = None, exclude_pat
         return {"by_lines": top("lines"), "by_rows": top("rows")}
 
     rows = sum(item["rows"] for item in files.values())
+    screens = 1 + math.ceil(max(0, rows - rows_per_screen) / (rows_per_screen - 5)) if rows else 0
     return {"files": len(files), "omitted": omitted, "estimated_lines": sum(item["lines"] for item in files.values()),
-            "estimated_screens": 1 + math.ceil(max(0, rows - rows_per_screen) / (rows_per_screen - 5)) if rows else 0,
+            "estimated_screens": screens, "estimated_duration_seconds": max(0, screens - 1) * interval_ms / 1000,
             "top_files": rankings(files), "top_folders": rankings(folders)}
 
 
 @server.tool()
-def prepare_reader(exclude: list[str] | None = None, exclude_paths: list[str] | None = None) -> str:
+def prepare_reader(exclude: list[str] | None = None, exclude_paths: list[str] | None = None,
+                   seconds_per_screen: float | None = None) -> str:
     """Prepare a reader link with global exclusion names and exact repo-relative paths."""
     url = Path(__file__).with_name("index.html").resolve().as_uri()
     options = [("exclude_name", name) for name in exclude or []]
     if exclude == []:
         options.append(("exclude", ""))
     options.extend(("exclude_path", path) for path in exclude_paths or [])
+    if seconds_per_screen is not None:
+        options.append(("seconds_per_screen", str(_interval_milliseconds(seconds_per_screen) / 1000)))
     if options:
         url += "#" + urlencode(options)
     return url

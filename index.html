@@ -64,6 +64,8 @@
   body:has(#preview:not([hidden])) :is(#play,#prev,#next) { display:none }
   @media(max-width: 650px) { .reading-status { grid-template-columns: 1fr; gap:0 } }
   footer label { display: flex; align-items: center; gap: .5rem }
+  #seconds { width: 5rem; padding: .3rem; font: inherit }
+  #eta { font-variant-numeric: tabular-nums; min-width: 13rem }
   input { accent-color: #c7de97 }
   output { min-width: 5rem }
 </style>
@@ -106,6 +108,8 @@
   <button id="cancel" hidden>Cancelar</button>
   <button id="play" disabled>Iniciar recorrido</button>
   <button id="prev" disabled>Anterior</button><button id="next" disabled>Siguiente</button>
+  <label for="seconds">Segundos por pantalla <input id="seconds" type="number" min="0.1" step="any" value="2"></label>
+  <span id="eta" role="timer" aria-live="off"></span>
   </div><div class="reading-status">
   <span id="range"></span>
   <span id="status" role="status">Sin carpeta seleccionada</span>
@@ -123,7 +127,7 @@
       /[",\r\n]/.test(name) || name.trim() !== name ? JSON.stringify(name) : name
     ).join("\n");
   } else if (initialRules !== null) el("rules").value = initialRules;
-  let directory, pickedFiles, rootName, timer = 0, entries = [];
+  let directory, pickedFiles, rootName, entries = [];
   const excludedPaths = new Set(options.getAll("exclude_path"));
   const includedPaths = new Set();
   const expanded = new Set();
@@ -156,15 +160,83 @@
     return names;
   }
   let page = 0, capacity = 0, totalRows = 0, loading = false;
-  const lineHeight = 24, overlap = 5, delay = 2000;
+  const lineHeight = 24, overlap = 5;
   const pageCount = () => capacity > overlap ? 1 + Math.ceil(Math.max(0, totalRows - capacity) / (capacity - overlap)) : 0;
+  let delay = 2000, estimatedPages = 0, elapsed = 0, startedAt = null;
+  let advanceTimer = 0, clockTimer = 0;
+  const preference = "gargantua.secondsPerScreen";
+  function validSeconds(value) {
+    const n = Number(value);
+    return n >= 0.1 && Number.isSafeInteger(Math.round(n * 1000));
+  }
+  let preferred = options.get("seconds_per_screen");
+  if (!validSeconds(preferred)) {
+    try { preferred = localStorage.getItem(preference); } catch { /* Optional local preference. */ }
+  }
+  if (validSeconds(preferred)) delay = Math.round(Number(preferred) * 1000);
+  el("seconds").value = delay / 1000;
+
+  function timeOnPage() {
+    return elapsed + (startedAt === null ? 0 : performance.now() - startedAt);
+  }
+  function updateClock() {
+    const preview = !el("preview").hidden;
+    const pages = loading ? 0 : preview ? estimatedPages : entries.length ? pageCount() : 0;
+    const steps = Math.max(0, pages - 1 - (preview ? 0 : page));
+    const remaining = steps * delay - (preview || !steps ? 0 : Math.min(delay,timeOnPage()));
+    const seconds = Math.ceil(remaining / 1000);
+    const minutes = Math.floor(seconds/60), hours = Math.floor(minutes/60);
+    const two = n => String(n).padStart(2,"0");
+    const duration = (hours ? hours + ":" + two(minutes % 60) : minutes) + ":" + two(seconds % 60);
+    const label = pages ? (preview ? "Duración estimada · " : "Tiempo restante · ") + duration : "";
+    if (el("eta").textContent !== label) el("eta").textContent = label;
+  }
 
   function pause() {
+    elapsed = timeOnPage();
+    startedAt = null;
     playVersion++;
-    clearInterval(timer);
-    timer = 0;
+    clearTimeout(advanceTimer);
+    clearInterval(clockTimer);
+    clockTimer = 0;
     el("play").textContent = "Iniciar recorrido";
+    updateClock();
   }
+
+  function scheduleAdvance() {
+    clearTimeout(advanceTimer);
+    if (!clockTimer || startedAt === null) return;
+    const run = playVersion;
+    const wait = Math.max(0, delay - timeOnPage());
+    advanceTimer = setTimeout(() => {
+      if (run !== playVersion) return;
+      if (timeOnPage() < delay) { scheduleAdvance(); return; }
+      if (page + 1 >= pageCount()) { pause(); return; }
+      elapsed = 0;
+      startedAt = null;
+      page++;
+      const rendered = displayPage();
+      const resumeClock = () => {
+        if (run !== playVersion) return;
+        if (page + 1 >= pageCount()) { pause(); return; }
+        startedAt = performance.now();
+        scheduleAdvance();
+      };
+      if (blocks) rendered.then(resumeClock);
+      else resumeClock();
+    }, Math.min(Math.ceil(wait), 2147483647));
+  }
+  function setSpeed() {
+    const seconds = el("seconds").valueAsNumber;
+    if (!validSeconds(seconds)) return;
+    delay = Math.round(seconds * 1000);
+    try { localStorage.setItem(preference, String(delay / 1000)); } catch { /* Storage can be disabled. */ }
+    updateClock();
+    scheduleAdvance();
+  }
+  el("seconds").oninput = () => { if (!clockTimer) setSpeed(); };
+  el("seconds").onchange = setSpeed;
+  el("seconds").onblur = () => { el("seconds").value = delay / 1000; };
 
   async function displayPage() {
     if (!entries.length || loading) return;
@@ -203,6 +275,7 @@
     el("next").disabled = page + 1 >= pages;
     el("play").disabled = pages < 2;
     if (pages < 2) pause();
+    else updateClock();
   }
 
   function measure() {
@@ -220,31 +293,23 @@
   }
   new ResizeObserver(measure).observe(el("viewport"));
 
-  el("prev").onclick = () => { pause(); page--; displayPage(); };
-  el("next").onclick = () => { pause(); page++; displayPage(); };
+  el("prev").onclick = () => { pause(); elapsed = 0; page--; displayPage(); };
+  el("next").onclick = () => { pause(); elapsed = 0; page++; displayPage(); };
   el("play").onclick = () => {
-    if (timer) { pause(); return; }
-    if (page + 1 >= pageCount()) page = 0;
-    displayPage();
-    el("play").textContent = "Pausar";
-    if (!blocks) {
-      timer = setInterval(() => {
-        page++;
-        displayPage();
-        if (page + 1 >= pageCount()) pause();
-      }, delay);
-      return;
-    }
+    if (clockTimer) { pause(); return; }
+    const restart = page + 1 >= pageCount();
+    if (restart) { page = 0; elapsed = 0; }
     const run = ++playVersion;
-    async function advance() {
-      if (page + 1 >= pageCount()) { pause(); return; }
-      page++;
-      await displayPage();
+    el("play").textContent = "Pausar";
+    clockTimer = setInterval(updateClock, 200);
+    const startClock = () => {
       if (run !== playVersion) return;
-      if (page + 1 >= pageCount()) pause();
-      else if (timer) timer = setTimeout(advance, delay);
-    }
-    timer = setTimeout(advance, delay);
+      startedAt = performance.now();
+      updateClock();
+      scheduleAdvance();
+    };
+    if (restart && blocks) displayPage().then(startClock);
+    else { if (restart) displayPage(); startClock(); }
   };
 
   function register(parent, name, folder) {
@@ -436,6 +501,7 @@
 
   function showPreview() {
     pause();
+    elapsed = 0;
     drawVersion++;
     blocks = null;
     entries = [];
@@ -477,6 +543,8 @@
     }
     const cap = previewGeometry().capacity;
     const pages = rows && cap > overlap ? 1 + Math.ceil(Math.max(0,rows-cap)/(cap-overlap)) : 0;
+    estimatedPages = pages;
+    updateClock();
     el("totals").textContent = format.format(selection.length) + " archivos · ≈ " + format.format(lines) +
       " líneas · " + (cap > overlap ? "≈ " + format.format(pages) + " pantallas" : "amplía la ventana para estimar las pantallas") +
       ". Se cuentan las rutas, el ajuste de líneas y las cinco filas repetidas. Los archivos grandes se estiman por muestreo.";
@@ -513,6 +581,7 @@
     el("tree").inert = value;
     for (const id of ["apply","open","rules","generate"]) el(id).disabled = value;
     if (value) { pause(); cancelled = false; }
+    else updateClock();
   }
 
   async function load() {
@@ -646,7 +715,7 @@
 
   async function generate() {
     if (loading || dirty || !selection.length) return;
-    busy(true); entries = []; page = 0;
+    busy(true); entries = []; page = 0; elapsed = 0;
     el("preview").hidden = el("generate").hidden = true;
     el("route").textContent = selection[0].path;
     el("route").hidden = el("viewport").hidden = false;

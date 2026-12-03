@@ -1,4 +1,5 @@
 import re
+from math import ceil
 import pytest
 from io import BytesIO
 from pathlib import Path
@@ -198,4 +199,62 @@ def test_portable_demo_plays_its_own_sources():
         page.clock.run_for(2000 * (second[1] - 2))
         assert page.locator("#next").is_disabled()
         assert page.locator("#play").inner_text() == "Iniciar recorrido"
+        browser.close()
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_playback_countdown_and_speed_changes(tmp_path, large):
+    repo = tmp_path / "example"
+    repo.mkdir()
+    (repo / "data.txt").write_bytes(b"row\n" * 100)
+    if large:
+        (repo / "extra.txt").write_bytes(b"1234567890\n" * 100_000)
+    with sync_playwright() as pw:
+        edge = Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
+        browser = pw.chromium.launch(executable_path=str(edge) if edge.exists() else None)
+        p = browser.new_page(viewport={"width": 1500, "height": 700})
+        p.clock.install(time="2026-01-01T10:00:00Z")
+        p.clock.pause_at("2026-01-01T10:01:00Z")
+        p.goto((Path(__file__).resolve().parents[1] / "index.html").as_uri() + "#seconds_per_screen=4")
+        assert p.locator("#seconds").input_value() == "4"
+        p.locator("#picker").set_input_files(repo)
+        p.locator("#generate:enabled").wait_for()
+
+        def seconds():
+            digits = p.locator("#eta").inner_text().split(" · ")[1].split(":")
+            value = 0
+            for digit in digits:
+                value = value * 60 + int(digit)
+            return value
+
+        estimate = seconds()
+        p.locator("#seconds").fill("8")
+        assert seconds() == 2 * estimate
+        p.locator("#generate").click()
+        p.locator("#play:enabled").wait_for()
+        total = seconds()
+        p.locator("#play").click()
+        p.clock.run_for(2000)
+        assert seconds() == total - 2
+        p.locator("#play").click()
+        p.clock.run_for(5000)
+        assert seconds() == total - 2
+        p.locator("#play").click()
+        p.locator("#seconds").fill("3.5")
+        p.locator("#seconds").press("Enter")
+        p.clock.run_for(1499)
+        assert p.locator("#range").inner_text().startswith("Pantalla 1/")
+        p.clock.run_for(1)
+        p.locator("#prev:enabled").wait_for()
+        assert p.locator("#range").inner_text().startswith("Pantalla 2/")
+        p.locator("#prev").click()
+        p.locator("#prev:disabled").wait_for()
+        assert seconds() == ceil((total // 8) * 3.5)
+        if not large:
+            p.locator("#play").click()
+            p.clock.run_for((total // 8) * 3500)
+            assert seconds() == 0 and p.locator("#next").is_disabled()
+            p.goto((Path(__file__).resolve().parents[1] / "index.html").as_uri())
+            p.reload()
+            assert p.locator("#seconds").input_value() == "3.5"
         browser.close()

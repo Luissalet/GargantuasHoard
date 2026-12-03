@@ -79,12 +79,13 @@ def test_mcp_estimate_ranks_filtered_repository(tmp_path):
             await session.initialize()
             result = await session.call_tool("estimate_repository", {
                 "root": str(tmp_path), "exclude_paths": ["private.txt"], "columns": 5,
-                "rows_per_screen": 15})
+                "rows_per_screen": 15, "seconds_per_screen": 2.5})
             assert not result.isError
             return json.loads(result.content[0].text)
 
     info = asyncio.run(run())
     assert info["files"] == 2 and info["estimated_screens"] > 6000
+    assert info["estimated_duration_seconds"] == (info["estimated_screens"] - 1) * 2.5
     assert info["top_files"]["by_lines"][0]["path"] == "src/rows.txt"
     assert info["top_files"]["by_rows"][0]["path"] == "packed.txt"
     assert info["top_folders"]["by_lines"][0]["path"] == "src"
